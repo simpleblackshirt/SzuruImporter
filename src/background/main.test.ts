@@ -82,26 +82,39 @@ describe("Chromium referer mechanism (DNR session rules)", () => {
 
     // Failure mode: a static ruleset would silently outlive redesigns - the
     // rules must be session rules removed and re-added on every wake.
-    expect(options.removeRuleIds).toEqual([1, 2]);
-    // Rules follow the ~/sites registry order (pixiv precedes weibo).
+    expect(options.removeRuleIds).toEqual([1, 2, 3]);
+    // Rules follow the ~/sites registry order (bilibili precedes pixiv precedes weibo).
     expect(options.addRules).toEqual([
       {
         id: 1,
         priority: 1,
         action: {
           type: "modifyHeaders",
-          requestHeaders: [{ header: "Referer", operation: "set", value: "https://pixiv.net/" }],
+          requestHeaders: [{ header: "Referer", operation: "set", value: "https://www.bilibili.com/" }],
         },
         condition: {
           // TAB_ID_NONE (-1): requests NOT originating from any tab - the
           // extensionInitiatedOnly equivalent (mv3-facts W1).
+          tabIds: [-1],
+          requestDomains: ["hdslb.com"],
+          resourceTypes: ["xmlhttprequest", "image", "other"],
+        },
+      },
+      {
+        id: 2,
+        priority: 1,
+        action: {
+          type: "modifyHeaders",
+          requestHeaders: [{ header: "Referer", operation: "set", value: "https://pixiv.net/" }],
+        },
+        condition: {
           tabIds: [-1],
           requestDomains: ["pximg.net"],
           resourceTypes: ["xmlhttprequest", "image", "other"],
         },
       },
       {
-        id: 2,
+        id: 3,
         priority: 1,
         action: {
           type: "modifyHeaders",
@@ -126,8 +139,8 @@ describe("Chromium referer mechanism (DNR session rules)", () => {
 
     expect(testCtx.updateSessionRules).toHaveBeenCalledTimes(1);
     const [options] = testCtx.updateSessionRules.mock.calls[0];
-    expect(options.removeRuleIds).toEqual([1, 2]);
-    expect(options.addRules).toHaveLength(2);
+    expect(options.removeRuleIds).toEqual([1, 2, 3]);
+    expect(options.addRules).toHaveLength(3);
   });
 });
 
@@ -149,7 +162,14 @@ describe("gecko referer mechanism (blocking webRequest, Firefox-gated)", () => {
 
   it("auto-revives the blocking listener from the manifest permissions alone (W2 gate assumption)", () => {
     expect(getFilter()).toEqual({
-      urls: ["*://*.i.pximg.net/*", "*://*.sinaimg.cn/*", "*://*.video.weibocdn.com/*", "*://video.weibocdn.com/*"],
+      urls: [
+        "*://*.hdslb.com/*",
+        "*://hdslb.com/*",
+        "*://*.i.pximg.net/*",
+        "*://*.sinaimg.cn/*",
+        "*://*.video.weibocdn.com/*",
+        "*://video.weibocdn.com/*",
+      ],
     });
     expect(getExtraInfoSpec()).toEqual(["blocking", "requestHeaders"]);
     // The gecko variant must not also register DNR session rules.

@@ -1,6 +1,7 @@
 import type { BooruTypes, ContentType, UploadMode } from "neo-scraper";
 import type { SourceUrlFamily } from "./identity";
 import animePictures from "./anime-pictures";
+import bilibili from "./bilibili";
 import bluesky from "./bluesky";
 import danbooru from "./danbooru";
 import e621 from "./e621";
@@ -124,6 +125,7 @@ export interface DownloadFallback {
 /** All known sites, one per neo-scraper default engine, in engine order. */
 export const siteAdapters: SiteAdapter[] = [
   animePictures,
+  bilibili,
   bluesky,
   danbooru,
   e621,

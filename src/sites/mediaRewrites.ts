@@ -3,6 +3,8 @@ import {
   ScrapeResults,
   ScrapedPost,
   getOriginalImageUrlFromUrl,
+  hdslbContentMediaPath,
+  upgradeHdslbImageUrl,
   upgradeSinaImageUrl,
   upgradeToOriginalQuality,
 } from "neo-scraper";
@@ -87,11 +89,24 @@ function blueskyRewrite(url: URL, pageUrl: string): ScrapedPost | undefined {
   return post;
 }
 
+function bilibiliRewrite(url: URL, pageUrl: string): ScrapedPost | undefined {
+  if (!hostMatches(url.hostname, "hdslb.com") || !hdslbContentMediaPath.test(url.pathname)) {
+    return undefined;
+  }
+  const post = new ScrapedPost();
+  post.contentUrl = upgradeHdslbImageUrl(url.href);
+  // hdslb 403s requests carrying a foreign Referer, same as element grabs.
+  post.uploadMode = "content";
+  post.pageUrl = pageUrlForSite(pageUrl, "bilibili");
+  return post;
+}
+
 const rewrites: Array<{ engine: string; rewrite: (url: URL, pageUrl: string) => ScrapedPost | undefined }> = [
   { engine: "twitter", rewrite: twitterRewrite },
   { engine: "weibo", rewrite: weiboRewrite },
   { engine: "lofter", rewrite: lofterRewrite },
   { engine: "bluesky", rewrite: blueskyRewrite },
+  { engine: "bilibili", rewrite: bilibiliRewrite },
 ];
 
 /**

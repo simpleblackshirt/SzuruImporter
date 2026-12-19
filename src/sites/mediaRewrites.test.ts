@@ -81,6 +81,38 @@ describe("rewriteMediaUrl: bluesky", () => {
   });
 });
 
+describe("rewriteMediaUrl: bilibili", () => {
+  it("strips the rendition suffix for the original upload", () => {
+    const res = rewriteMediaUrl(
+      "https://i0.hdslb.com/bfs/new_dyn/afbde90f97f3a2c7fb01d35e18eda33d33715929.png@380w_560h_1e_1c.webp",
+      "",
+    );
+    const post = singlePost(res);
+    expect(res?.results[0].engine).toBe("bilibili");
+    expect(post.contentUrl).toBe("https://i0.hdslb.com/bfs/new_dyn/afbde90f97f3a2c7fb01d35e18eda33d33715929.png");
+    // hdslb 403s foreign-referer fetches - same as element grabs.
+    expect(post.uploadMode).toBe("content");
+  });
+
+  it("passes original urls through as-is", () => {
+    const post = singlePost(rewriteMediaUrl("https://i1.hdslb.com/bfs/new_dyn/x.jpg", ""));
+    expect(post.contentUrl).toBe("https://i1.hdslb.com/bfs/new_dyn/x.jpg");
+  });
+
+  it("carries the page url when grabbed on bilibili itself", () => {
+    const res = rewriteMediaUrl(
+      "https://i0.hdslb.com/bfs/new_dyn/x.png@380w_560h_1e_1c.webp",
+      "https://www.bilibili.com/opus/781877901453688913",
+    );
+    expect(singlePost(res).pageUrl).toBe("https://www.bilibili.com/opus/781877901453688913");
+  });
+
+  it("ignores chrome asset paths (avatars, banners, UI)", () => {
+    expect(rewriteMediaUrl("https://i1.hdslb.com/bfs/face/x.jpg@96w_96h_1c_1s.webp", "")).toBeUndefined();
+    expect(rewriteMediaUrl("https://i0.hdslb.com/bfs/banner/x.png", "")).toBeUndefined();
+  });
+});
+
 describe("rewriteMediaUrl: non-matching targets", () => {
   it("returns undefined for foreign hosts", () => {
     expect(rewriteMediaUrl("https://example.com/cat.jpg", "")).toBeUndefined();

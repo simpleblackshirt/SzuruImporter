@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { adapterForUrl, downloadFallbackForUrl, refererRules, siteAdapters, sourceUrlFamilies } from "./index";
+import bilibili from "./bilibili";
 import pixiv from "./pixiv";
 import twitter from "./twitter";
 import weibo from "./weibo";
@@ -8,6 +9,7 @@ import xiaohongshu from "./xiaohongshu";
 // One adapter per neo-scraper default engine, in NeoScraper.ts constructor order.
 const expectedIds = [
   "anime-pictures",
+  "bilibili",
   "bluesky",
   "danbooru",
   "e621",
@@ -66,9 +68,10 @@ describe("site registry", () => {
     expect(downloadFallbackForUrl("https://cdn.example.com/large/pic.jpg")).toBeUndefined();
   });
 
-  it("should expose the sinaimg and pximg referer rules in registry order", () => {
-    expect(refererRules).toEqual([pixiv.refererRule, weibo.refererRule]);
+  it("should expose the hdslb, pximg and sinaimg referer rules in registry order", () => {
+    expect(refererRules).toEqual([bilibili.refererRule, pixiv.refererRule, weibo.refererRule]);
     expect(refererRules.map((x) => x.urlFilter)).toEqual([
+      ["*://*.hdslb.com/*", "*://hdslb.com/*"],
       ["*://*.i.pximg.net/*"],
       ["*://*.sinaimg.cn/*", "*://*.video.weibocdn.com/*", "*://video.weibocdn.com/*"],
     ]);
@@ -85,6 +88,10 @@ describe("site registry", () => {
   });
 
   it("should aggregate the source url families of all adapters in registry order", () => {
-    expect(sourceUrlFamilies).toEqual([...twitter.sourceFamilies ?? [], ...xiaohongshu.sourceFamilies ?? []]);
+    expect(sourceUrlFamilies).toEqual([
+      ...bilibili.sourceFamilies ?? [],
+      ...twitter.sourceFamilies ?? [],
+      ...xiaohongshu.sourceFamilies ?? [],
+    ]);
   });
 });
