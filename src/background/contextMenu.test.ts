@@ -178,6 +178,9 @@ describe("grab dispatch", () => {
     expect(stash.contextGrabStash.targetUrl).toBe("https://x.com/someone/status/123");
     expect(stash.contextGrabStash.scrapeResults.results[0].engine).toBe("twitter");
     expect(stash.contextGrabStash.scrapeResults.results[0].posts).toHaveLength(1);
+    // The grab identity rides along so the popup can restore this grab later
+    // (see GrabIdentity / usePopupStatePersistence).
+    expect(stash.contextGrabStash.grab).toEqual({ windowId: undefined, sourceTabs: [{ id: 42, url: undefined }] });
 
     // Success is silent - the auto-opened popup is the feedback.
     expect(testCtx.browserStub.action.openPopup).toHaveBeenCalledTimes(1);
@@ -193,6 +196,19 @@ describe("grab dispatch", () => {
     expect(cmd.data).toEqual({ targetElementId: 7 });
   });
 
+  it("stashes the clicked tab's identity (window + url) with the grab", async () => {
+    testCtx.browserStub.tabs.sendMessage.mockResolvedValue(grabbedResponse);
+    const { onClicked } = await initMenu();
+
+    await onClicked(clickInfo(), { id: 42, windowId: 8, url: "https://x.com/someone/status/123" });
+
+    const [stash] = testCtx.browserStub.storage.local.set.mock.calls[0];
+    expect(stash.contextGrabStash.grab).toEqual({
+      windowId: 8,
+      sourceTabs: [{ id: 42, url: "https://x.com/someone/status/123" }],
+    });
+  });
+
   it("stashes a failure record and still opens the popup when no post was found", async () => {
     testCtx.browserStub.tabs.sendMessage.mockResolvedValue({ status: "no-container" });
     const { onClicked } = await initMenu();
@@ -201,7 +217,7 @@ describe("grab dispatch", () => {
 
     expect(testCtx.browserStub.storage.local.set).toHaveBeenCalledTimes(1);
     const [stash] = testCtx.browserStub.storage.local.set.mock.calls[0];
-    expect(stash.contextGrabStash.error).toBe("No post found under the right-clicked element.");
+    expect(stash.contextGrabStash.error).toContain("No post found under the right-clicked element. [no-container]");
     expect(stash.contextGrabStash.scrapeResults).toBeUndefined();
     // The popup claims the failure - open it even on failure.
     expect(testCtx.browserStub.action.openPopup).toHaveBeenCalledTimes(1);
@@ -214,7 +230,11 @@ describe("grab dispatch", () => {
     await onClicked(clickInfo(), tab);
 
     const [stash] = testCtx.browserStub.storage.local.set.mock.calls[0];
-    expect(stash.contextGrabStash.error).toBe("No post found under the right-clicked element.");
+    // The unreachable detail rides in the banner - it separates injection
+    // failures from genuine no-container grabs.
+    expect(stash.contextGrabStash.error).toContain(
+      "[content script unreachable (Receiving end does not exist.)]",
+    );
     expect(testCtx.browserStub.action.openPopup).toHaveBeenCalledTimes(1);
   });
 
@@ -228,7 +248,7 @@ describe("grab dispatch", () => {
     await onClicked(clickInfo(), tab);
 
     const [stash] = testCtx.browserStub.storage.local.set.mock.calls[0];
-    expect(stash.contextGrabStash.error).toBe("No post found under the right-clicked element.");
+    expect(stash.contextGrabStash.error).toContain("No post found under the right-clicked element.");
   });
 
   it("uses notifications nowhere", async () => {
@@ -343,7 +363,8 @@ describe("rewrite tier (fallback after a failed element grab)", () => {
     await onClicked(mediaClick({ srcUrl: "https://example.com/cat.jpg" }), tab);
 
     const stashed = stash();
-    expect(stashed.error).toBe("No post found under the right-clicked element.");
+    expect(stashed.error).toContain("No post found under the right-clicked element.");
+    expect(stashed.error).toContain("[unsupported-site]");
     expect(stashed.scrapeResults).toBeUndefined();
     expect(testCtx.browserStub.action.openPopup).toHaveBeenCalledTimes(1);
   });
@@ -357,7 +378,7 @@ describe("rewrite tier (fallback after a failed element grab)", () => {
     await onClicked(mediaClick({ linkUrl: "https://example.com/some/page" }), tab);
 
     const stashed = stash();
-    expect(stashed.error).toBe("No post found under the right-clicked element.");
+    expect(stashed.error).toContain("No post found under the right-clicked element.");
     expect(stashed.scrapeResults).toBeUndefined();
     expect(testCtx.browserStub.action.openPopup).toHaveBeenCalledTimes(1);
   });

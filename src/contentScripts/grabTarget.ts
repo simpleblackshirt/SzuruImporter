@@ -12,6 +12,7 @@
  * so when node identity fails, the target is revived from the media url
  * tracked at right-click time (see mediaSrcFromTarget).
  */
+import type { ScrapeResults } from "neo-scraper";
 
 /** True when two urls share origin and path, ignoring rendition params. */
 export function mediaUrlsMatch(a: string, b: string): boolean {
@@ -91,4 +92,57 @@ export function resolveGrabTarget(
     }
   }
   return undefined;
+}
+
+/**
+ * Scrapes the resolved right-click target, retrying when the first scrape
+ * yields nothing.
+ *
+ * The 2026-12 XDS redesign portals x.com's media menu overlay outside the
+ * tweet article (to the document root), so the element the menu item click
+ * resolves to - while CONNECTED - has no post container ancestry: container
+ * detection returns null and the first scrape is empty. Two retry sources,
+ * in order:
+ *
+ * 1. retryTargets - right-click elements the caller tracked that DID anchor
+ *    a post container (the tweet body clicked before the menu opened);
+ * 2. the media url tracked at right-click time, revived to the actual media
+ *    element (x.com's re-rendered replacement carries the same media id).
+ *
+ * Retry targets are scraped even when DISCONNECTED: the menu-open re-render
+ * detaches the whole article subtree wholesale, and a detached-but-intact
+ * subtree is fully scrapeable (closest() still resolves within its own parent
+ * chain). Non-media right-clicks have no tracked url and skip the media
+ * revival; when every retry yields nothing, the original (empty) result is
+ * kept.
+ */
+export function scrapeGrabTarget(
+  resolved: Element,
+  retryTargets: Element[],
+  doc: Document,
+  mediaSrc: string | undefined,
+  scrape: (element: Element) => ScrapeResults,
+): ScrapeResults {
+  const results = scrape(resolved);
+  if (results.posts.length > 0) {
+    return results;
+  }
+  for (const candidate of retryTargets) {
+    if (candidate !== resolved) {
+      const retry = scrape(candidate);
+      if (retry.posts.length > 0) {
+        return retry;
+      }
+    }
+  }
+  if (mediaSrc) {
+    const revived = resolveGrabTarget(undefined, mediaSrc, doc);
+    if (revived && revived !== resolved && !retryTargets.includes(revived)) {
+      const retry = scrape(revived);
+      if (retry.posts.length > 0) {
+        return retry;
+      }
+    }
+  }
+  return results;
 }

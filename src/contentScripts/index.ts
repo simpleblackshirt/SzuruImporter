@@ -1,6 +1,6 @@
 import { NeoScraper, ScrapeResults } from "neo-scraper";
 import { BrowserCommand, GrabElementResult } from "~/models";
-import { mediaSrcFromTarget, resolveGrabTarget } from "~/contentScripts/grabTarget";
+import { mediaSrcFromTarget, resolveGrabTarget, scrapeGrabTarget } from "~/contentScripts/grabTarget";
 import { rewriteMediaUrl } from "~/sites/mediaRewrites";
 
 // Firefox `browser.tabs.executeScript()` requires scripts return a primitive value
@@ -24,12 +24,40 @@ import { rewriteMediaUrl } from "~/sites/mediaRewrites";
   // right-click must not erase the image clicked before it.
   let lastRightClickedMediaSrc: string | undefined = undefined;
 
+  // The last right-click element that sat INSIDE a post container. Site menus
+  // portal their overlays outside the post container (x.com's media menu
+  // resolves to a document-root node on grab), so the menu-item click itself
+  // anchors nothing - this sticky handle still points at the element the user
+  // aimed at. Deliberately NOT cleared on overlay right-clicks, mirroring the
+  // media url above.
+  let lastRightClickedInContainer: Element | undefined = undefined;
+
+  // The container SCRAPE stashed at right-click time. The 2026-12 x.com
+  // redesign re-renders the timeline when its menu opens - the right-clicked
+  // article subtree detaches wholesale, so a grab resolved at menu-item click
+  // time scrapes nodes whose container ancestry is gone. The resting DOM from
+  // right-click moment predates all of that and is scrape-proven by
+  // definition. Sticky like the media url above (overlay right-clicks don't
+  // clear it); superseded by the next container-anchored right-click.
+  let lastRightClickedSnapshot: ScrapeResults | undefined = undefined;
+
   window.addEventListener(
     "contextmenu",
     (event) => {
       const target = event.target;
       lastRightClicked = target instanceof Element ? target : undefined;
       lastRightClickedMediaSrc = mediaSrcFromTarget(target) ?? lastRightClickedMediaSrc;
+      if (target instanceof Element) {
+        const container = scraper.findPostContainer(target);
+        if (container) {
+          lastRightClickedInContainer = target;
+          try {
+            lastRightClickedSnapshot = scraper.scrapeElement(container);
+          } catch (error) {
+            console.error("[szuru] right-click snapshot scrape failed:", error);
+          }
+        }
+      }
     },
     true,
   );
@@ -73,7 +101,7 @@ import { rewriteMediaUrl } from "~/sites/mediaRewrites";
 
   function grabPostElement(targetElementId?: number): GrabElementResult {
     if (!scraper.engines.some((engine) => engine.canImport(document.location))) {
-      return new GrabElementResult("unsupported-site");
+      return new GrabElementResult("unsupported-site", undefined, `no engine matches ${document.location.href}`);
     }
 
     // Prefer Firefox's exact element resolution (menus.getTargetElement runs
@@ -112,11 +140,29 @@ import { rewriteMediaUrl } from "~/sites/mediaRewrites";
       }
     }
 
-    const results = scraper.scrapeElement(element);
-    if (results.posts.length == 0) {
-      return new GrabElementResult("no-container");
+    // When the resolved target scrapes to nothing, retry: x.com's media menu
+    // overlay portals outside the tweet article (timeline grabs resolved to a
+    // connected but article-less node), while the container-anchored
+    // right-click element and the tracked media url still identify the actual
+    // post. See scrapeGrabTarget.
+    const results = scrapeGrabTarget(
+      element,
+      [lastRightClickedInContainer].filter((el): el is Element => el !== undefined),
+      document,
+      lastRightClickedMediaSrc,
+      (el) => scraper.scrapeElement(el),
+    );
+    if (results.posts.length > 0) {
+      return new GrabElementResult("ok", results);
     }
-    return new GrabElementResult("ok", results);
+    // The menu-open re-render can leave every node-based target without
+    // container ancestry. The right-click-time snapshot predates it: same
+    // container, scraped while the DOM was still resting. Same stickiness
+    // semantics as the media url (overlay right-clicks don't clear it).
+    if (lastRightClickedSnapshot && lastRightClickedSnapshot.posts.length > 0) {
+      return new GrabElementResult("ok", lastRightClickedSnapshot);
+    }
+    return new GrabElementResult("no-container");
   }
 
   async function messageHandler(cmd: BrowserCommand): Promise<any> {

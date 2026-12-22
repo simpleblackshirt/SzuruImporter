@@ -61,14 +61,20 @@ export type GrabElementStatus = "ok" | "no-container" | "no-element" | "unsuppor
  * Response of the content script to a grab_post_element command. Crossing the
  * message boundary JSON-serializes it (and the ScrapeResults) down to plain
  * objects - the background stash and the popup pickup rely on that shape.
+ *
+ * details carries a human-readable failure state for empty grabs (no target
+ * resolved / no container found), surfaced in the popup's failure banner so a
+ * failed grab reports WHICH stage came up empty without needing consoles.
  */
 export class GrabElementResult {
   status: GrabElementStatus;
   scrapeResults?: ScrapeResults;
+  details?: string;
 
-  constructor(status: GrabElementStatus, scrapeResults?: ScrapeResults) {
+  constructor(status: GrabElementStatus, scrapeResults?: ScrapeResults, details?: string) {
     this.status = status;
     this.scrapeResults = scrapeResults;
+    this.details = details;
   }
 }
 

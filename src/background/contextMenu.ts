@@ -1,5 +1,6 @@
 import type { Menus, Tabs } from "webextension-polyfill";
 import type { ScrapeResults } from "neo-scraper";
+import { getErrorMessage } from "~/utils";
 import { BrowserCommand, GrabElementResult, GrabPostElementCommandData } from "~/models";
 import { siteAdapters } from "~/sites";
 import { rewriteMediaUrl } from "~/sites/mediaRewrites";
@@ -124,15 +125,23 @@ async function grabElement(info: Menus.OnClickData, tabId: number): Promise<Grab
     return Object.assign(new GrabElementResult("no-element"), response);
   } catch (ex) {
     // e.g. "Receiving end does not exist" for cross-origin iframes without a
-    // content script.
+    // content script - or for tabs where the dev-mode injection failed. The
+    // message rides in details, surfaced in the popup's failure banner.
     console.error("grab_post_element failed:", ex);
-    return new GrabElementResult("no-element");
+    return new GrabElementResult("no-element", undefined, `content script unreachable (${getErrorMessage(ex)})`);
   }
 }
 
-async function stashGrab(value: Record<string, unknown>) {
+async function stashGrab(value: Record<string, unknown>, tab: Tabs.Tab) {
+  // The identity rides along so the stashed grab is restorable in the popup
+  // like a tab grab: the persisted state survives only while the source tab
+  // stays on this url (see GrabIdentity / usePopupStatePersistence).
+  const grab = {
+    windowId: tab.windowId,
+    sourceTabs: [{ id: tab.id as number, url: tab.url }],
+  };
   await browser.storage.local.set({
-    [STASH_KEY]: { grabbedAt: Date.now(), ...value },
+    [STASH_KEY]: { grabbedAt: Date.now(), grab, ...value },
   });
 }
 
@@ -164,18 +173,24 @@ async function dispatchGrab(info: Menus.OnClickData, tab?: Tabs.Tab) {
     // as a regular success.
     const rewritten = rewriteMediaUrl(info.srcUrl ?? info.linkUrl, info.pageUrl ?? "");
     if (rewritten) {
-      await stashGrab({ targetUrl: info.srcUrl ?? info.linkUrl ?? info.pageUrl ?? "", scrapeResults: rewritten });
+      await stashGrab({ targetUrl: info.srcUrl ?? info.linkUrl ?? info.pageUrl ?? "", scrapeResults: rewritten }, tab);
       await openPopupForGrab();
       return;
     }
 
-    // Open the popup and let it claim the failure via the banner.
-    await stashGrab({ targetUrl: info.pageUrl ?? "", error: "No post found under the right-clicked element." });
+    // Open the popup and let it claim the failure via the banner. The element
+    // grab's failure state (which stage came up empty, or why the content
+    // script was unreachable) rides in details.
+    const detailLine = grabbed.details ? ` [${grabbed.details}]` : ` [${grabbed.status}]`;
+    await stashGrab(
+      { targetUrl: info.pageUrl ?? "", error: "No post found under the right-clicked element." + detailLine },
+      tab,
+    );
     await openPopupForGrab();
     return;
   }
 
-  await stashGrab({ targetUrl: info.pageUrl ?? "", scrapeResults });
+  await stashGrab({ targetUrl: info.pageUrl ?? "", scrapeResults }, tab);
   await openPopupForGrab();
 }
 
