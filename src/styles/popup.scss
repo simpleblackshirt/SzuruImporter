@@ -17,6 +17,18 @@
   }
 }
 
+/* Side panel surface (App.vue sets .panel): the docked panel is narrow and
+   user-resizable, so the columns stack instead of squeezing side by side,
+   and the fixed 300px column basis (a popup-width value) is dropped. */
+.popup-container.panel .popup-columns {
+  flex-direction: column;
+}
+
+.popup-container.panel .popup-left,
+.popup-container.panel .popup-right {
+  flex: 1 1 auto;
+}
+
 video {
   width: 100%;
 }

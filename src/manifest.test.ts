@@ -67,6 +67,17 @@ describe("MV3 manifest (chromium variant, production)", () => {
     }
   });
 
+  it("should declare the Chromium side panel surface and its permission", async () => {
+    // The popup entry doubles as the side panel; the background points the
+    // panel at ?surface=panel at runtime (background/panel.ts). The
+    // sidePanel permission is required for the sidePanel API.
+    const manifest = await getManifestUnder({ NODE_ENV: "production" });
+
+    expect((manifest as any).side_panel).toEqual({ default_path: "./dist/popup/index.html" });
+    expect(manifest.permissions).toContain("sidePanel");
+    expect(manifest.sidebar_action).toBeUndefined();
+  });
+
   it("should use the MV3 CSP object form, self-only for shipped builds", async () => {
     const manifest = await getManifestUnder({ NODE_ENV: "production" });
 
@@ -147,6 +158,18 @@ describe("MV3 manifest (gecko variant)", () => {
 
     expect(manifest.permissions).toContain("webRequest");
     expect(manifest.permissions).toContain("webRequestBlocking");
+  });
+
+  it("should use sidebar_action (not side_panel) for the panel surface", async () => {
+    // Firefox has no sidePanel API (false in bcd): the panel ships via the
+    // Firefox-only key, and the Chromium-only permission/key stay absent so
+    // the AMO validator sees no unknown entries.
+    const manifest = await getManifestUnder({ NODE_ENV: "production", SZ_GECKO_ID: "some-uuid" });
+
+    expect(manifest.sidebar_action?.default_panel).toBe("./dist/popup/index.html");
+    expect(manifest.sidebar_action?.default_title).toBe("Szuru Importer");
+    expect((manifest as any).side_panel).toBeUndefined();
+    expect(manifest.permissions).not.toContain("sidePanel");
   });
 });
 

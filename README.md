@@ -8,6 +8,7 @@ Fork of [neobooru/SzuruChrome](https://github.com/neobooru/SzuruChrome). Improve
 
 - **Manifest V3 migration** for Chromium and Firefox, with per-browser referer handling for hotlink-protected CDNs (`declarativeNetRequest` session rules on Chromium, blocking `webRequest` on Firefox)
 - **Context-menu element grabbing** — right-click any image/video/link to grab just that element; grabs are stashed and picked up by the popup when opened, and raw CDN URLs are rewritten to fetchable ones (page grabs are only offered on sites with a matching scraper)
+- **Blur-proof popup state + side panel** — everything in the popup (grabbed posts, edits, staged tags, upload results) survives the popup's focus-loss close and is restored on reopen, unless the source tab navigated/closed or a new right-click grab replaces it. The popup can also pop out into the browser's side panel (Chromium) / sidebar (Firefox), which stays open while you browse
 - **Site adapter registry** covering all 22 [neo-scraper](https://github.com/simpleblackshirt/neo-scraper) engines, with source dedup across host-site families (e.g. weibo/sinaimg)
 - **New engines via the neo-scraper fork**: Lofter, Weibo, Xiaohongshu, plus Bluesky tags — and engine accuracy fixes across Twitter, Pixiv, Weibo, Xiaohongshu, Lofter, and Bluesky
 - **Tag handling**: tag categories filled from the backend so known tags show colored, plus an optional setting to replace existing aliases with primary tag names. New tags can be staged with a category and implications via a creation card right when they are added - the tag is only created on the server when the post is actually saved (never as an orphan), born with the chosen category/implications (which are also added to the post as regular tags), and degrades to plain stock behavior when tag-creation permission is missing
@@ -41,6 +42,14 @@ The popup is built to be driven entirely from the keyboard. `Ctrl+Shift+U` (a br
 Single-key shortcuts never fire while you are typing in a text field. The merge page shares `s`, `i`, `/`, `Tab`, `Backspace` and the `Esc` behavior; it has no post switching or upload-and-advance. Note: Escape is deliberately never intercepted by the extension - it always dismisses the popup on both engines (Firefox does not even deliver the key to extension popups, see [bugzilla 1443758](https://bugzilla.mozilla.org/show_bug.cgi?id=1443758)). Dismissing a pending new-tag card therefore lives on `Backspace`.
 
 All single-key actions also have `Ctrl` variants (`Ctrl+S`, `Ctrl+,` / `Ctrl+.`, `Ctrl+K`, `Ctrl+M`, `Ctrl+I`, `Ctrl+H`) that fire while a text field has focus, so acting on a post never requires leaving the tag input.
+
+## Popup state across opens (and the side panel)
+
+Browsers force-close an action popup whenever it loses focus. The popup therefore mirrors its whole state into in-memory session storage while it is open, and **restores it on reopen instead of re-scraping** — grabbed posts, your tag/safety/source edits, staged tags, similar-post results and upload banners all come back exactly as you left them.
+
+The restored info is only offered while it is still fresh: it clears when a grabbed source tab navigates or closes, and a new grab always replaces it (toolbar/shortcut re-grabs the tab; right-clicking an element re-grabs that element). The `Re-grab` button next to the post selector forces a fresh scrape without touching the URL.
+
+The panel icon in the "Basic info" header pops the same UI out into the side panel (Chromium) / sidebar (Firefox). Unlike the popup, the panel stays open while you click away or switch tabs — until you close it — and stays in sync with the popup if both are open. This is a per-session pop-out: the toolbar button, the shortcut and the context menu keep opening the popup. State lives in `storage.session`, so it never touches disk and is gone after a browser restart.
 
 ## Supported sites
 

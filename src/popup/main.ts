@@ -1,6 +1,6 @@
 import { createApp } from "vue";
 import { setupApp } from "~/logic/common-setup";
-import { isChrome, isMobile } from "~/env";
+import { isChrome, isMobile, isPanelSurface } from "~/env";
 import { createRouter, createWebHashHistory } from "vue-router";
 
 import App from "./App.vue";
@@ -9,7 +9,9 @@ import MergePost from "./pages/MergePost.vue";
 
 // Firefox automatically makes the popup as large as can be, Chrome doesn't.
 // However setting the width to 780px gives us horizontal scrollbars on Firefox.
-if (isChrome && !isMobile) {
+// The side panel surface must not force it: the panel's width belongs to the
+// user's resize handle.
+if (isChrome && !isMobile && !isPanelSurface) {
   document.documentElement.style.width = "780px";
 }
 

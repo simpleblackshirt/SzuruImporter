@@ -13,7 +13,9 @@ export async function getManifest() {
 
   // update this file to update this manifest.json
   // can also be conditional based on your need
-  const manifest: Manifest.WebExtensionManifest = {
+  // The @types union predates the Chromium-only side_panel key - same kind of
+  // intersection as the background dual-key below.
+  const manifest: Manifest.WebExtensionManifest & { side_panel?: { default_path: string } } = {
     name: pkg.displayName,
     description: pkg.description,
     version: pkg.version,
@@ -96,6 +98,26 @@ export async function getManifest() {
     // listeners auto-revive via the hasWebRequestBlocking() runtime gate.
     // Chromium prunes both permissions and uses DNR session rules instead.
     manifest.permissions?.push("webRequest", "webRequestBlocking");
+
+    // Firefox has no sidePanel API (false in bcd) - the same popup entry
+    // doubles as the sidebar surface via the Firefox-only key, with the
+    // sidebarAction runtime API driving it (see background/panel.ts).
+    manifest.sidebar_action = {
+      default_panel: "./dist/popup/index.html",
+      default_title: pkg.displayName,
+      default_icon: {
+        16: "./assets/icon-16.png",
+        48: "./assets/icon-48.png",
+        128: "./assets/icon-128.png",
+      },
+    };
+  } else {
+    // Chromium side panel surface (114+; the manifest floor is 127): the
+    // popup entry again, pointed at ?surface=panel at runtime. The sidePanel
+    // permission is required for the API and is dropped under gecko - the
+    // AMO validator flags unknown permissions.
+    manifest.side_panel = { default_path: "./dist/popup/index.html" };
+    manifest.permissions?.push("sidePanel");
   }
 
   if (isDev) {

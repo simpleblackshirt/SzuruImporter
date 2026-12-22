@@ -1,6 +1,7 @@
 import { ScrapeResults } from "neo-scraper";
 import type { Ref } from "vue";
-import { BrowserCommand, ScrapedPostDetails } from "~/models";
+import type { Tabs } from "webextension-polyfill";
+import { BrowserCommand, ScrapedPostDetails, toGrabIdentity } from "~/models";
 import { fetchLofterPermalinkHtml, upgradeLofterPosts } from "~/sites/lofterUpgrade";
 import { cfg, usePopupStore } from "~/stores";
 import { resolvePostsContent } from "./useContentResolve";
@@ -12,12 +13,29 @@ export { FALLBACK_UPLOAD_AS_URL_NAME } from "./materialize";
  * storage.local key + value contract shared with the background (contextMenu.ts):
  * success: { grabbedAt, targetUrl, scrapeResults: <plain JSON ScrapeResults> },
  * failure: { grabbedAt, targetUrl, error: string }.
- * Single slot - a new grab overwrites an unpicked one, the popup removes the
- * key after consuming it.
+ * Single slot - a new grab overwrites an unpicked one, the consuming surface
+ * removes the key after pickup - exactly the stash it read (see removeStash).
  */
 const STASH_KEY = "contextGrabStash";
 /** Unpicked grabs older than this are discarded at pickup. */
 const STASH_TTL_MS = 5 * 60 * 1000;
+
+/**
+ * Consumes exactly the stash that was read: removes the key only while it
+ * still holds this stash (same grabbedAt). A grab written by the background
+ * while a pickup is mid-pipeline must survive for the next pickup instead of
+ * being deleted by this one's cleanup.
+ */
+async function removeStash(grabbedAt: number | undefined) {
+  if (grabbedAt == undefined) {
+    await browser.storage.local.remove(STASH_KEY);
+    return;
+  }
+  const current = (await browser.storage.local.get(STASH_KEY))[STASH_KEY];
+  if (!current || current.grabbedAt == grabbedAt) {
+    await browser.storage.local.remove(STASH_KEY);
+  }
+}
 
 interface GrabPostDeps {
   /**
@@ -97,7 +115,16 @@ export function useGrabPost(deps: GrabPostDeps) {
 
   async function grabPost() {
     // Get active tab
-    const selectedTabIds = await getSelectedTabIds();
+    const selectedTabs = await getSelectedTabs();
+    const selectedTabIds = selectedTabs.map((tab) => tab.id as number);
+
+    // Record where these posts came from: the persisted state's restore
+    // guard (usePopupStatePersistence) only offers old info while the popup
+    // reopens on one of these tabs, still on the same url.
+    pop.grab = {
+      windowId: selectedTabs[0].windowId,
+      sourceTabs: selectedTabs.map((tab) => ({ id: tab.id as number, url: tab.url })),
+    };
 
     const scrapeResults: ScrapeResults = new ScrapeResults();
     for (const selectedTabId of selectedTabIds) {
@@ -155,19 +182,19 @@ export function useGrabPost(deps: GrabPostDeps) {
     }
 
     if (typeof stored.grabbedAt != "number" || Date.now() - stored.grabbedAt > STASH_TTL_MS) {
-      await browser.storage.local.remove(STASH_KEY);
+      await removeStash(typeof stored.grabbedAt == "number" ? stored.grabbedAt : undefined);
       return "none";
     }
 
-    // Failure record: the background opened the popup to show exactly this.
+    // Failure record: the background opened the surface to show exactly this.
     if (stored.error) {
       pop.contextGrabError = stored.error;
-      await browser.storage.local.remove(STASH_KEY);
+      await removeStash(stored.grabbedAt);
       return "failed";
     }
 
     if (!stored.scrapeResults) {
-      await browser.storage.local.remove(STASH_KEY);
+      await removeStash(stored.grabbedAt);
       return "none";
     }
 
@@ -182,11 +209,17 @@ export function useGrabPost(deps: GrabPostDeps) {
       pop.posts.push(...posts);
     } catch (ex) {
       console.error("Materializing the stashed grab failed:", ex);
-      await browser.storage.local.remove(STASH_KEY);
+      await removeStash(stored.grabbedAt);
       return "none";
     }
 
-    await browser.storage.local.remove(STASH_KEY);
+    // The stash carries the grab identity recorded by the background (right-
+    // clicked tab + url): from here on this grab is restorable like any tab
+    // grab. A malformed identity is tolerated - the grab simply is not
+    // restorable (toGrabIdentity yields undefined).
+    pop.grab = toGrabIdentity(stored.grab);
+
+    await removeStash(stored.grabbedAt);
 
     if (pop.posts.length > 0) {
       await populatePosts();
@@ -195,17 +228,52 @@ export function useGrabPost(deps: GrabPostDeps) {
     return "picked";
   }
 
-  return { grabPost, pickupStashedGrab };
+  /**
+   * Serialized stash pickups. Context-menu grabs can arrive while a pickup
+   * is still running its population pipeline (the panel's live watcher
+   * fires on every stash write), and two concurrent populatePosts would
+   * interleave store mutations. Pickups run in arrival order; a stash that
+   * arrived while an earlier pickup ran is consumed by the next one (see
+   * removeStash).
+   */
+  let stashPickups: Promise<unknown> = Promise.resolve();
+
+  function pickupStashedGrabQueued(): Promise<"picked" | "failed" | "none"> {
+    const run = stashPickups.then(() => pickupStashedGrab());
+    stashPickups = run.catch(() => undefined);
+    return run;
+  }
+
+  /**
+   * Live stash consumption for the side panel surface: the background
+   * stashes the grab and skips opening the popup when this surface is open
+   * in the grabbed tab's window (panel.ts isPanelOpenIn) - this watcher is
+   * the only thing that picks the grab up. The popup surface does not
+   * register it: the popup cannot be open while a grab happens (right-
+   * clicking a page light-dismisses it first), so its pickup stays
+   * mount-time only. Only stash writes trigger a pickup - the removal is
+   * this surface's own consumption echo.
+   */
+  function watchStashedGrabs() {
+    browser.storage.onChanged.addListener((changes, area) => {
+      if (area != "local" || changes[STASH_KEY]?.newValue == undefined) {
+        return;
+      }
+      pickupStashedGrabQueued().catch((ex) => console.error("Live stash pickup failed:", ex));
+    });
+  }
+
+  return { grabPost, pickupStashedGrab: pickupStashedGrabQueued, watchStashedGrabs };
 }
 
-async function getSelectedTabIds(): Promise<number[]> {
+async function getSelectedTabs(): Promise<Tabs.Tab[]> {
   const selectedTabs = await browser.tabs.query({
     highlighted: true,
     currentWindow: true,
   });
 
   if (selectedTabs.length > 0 && selectedTabs[0].id) {
-    return selectedTabs.filter((tab) => tab.id).map((tab) => tab.id as number);
+    return selectedTabs.filter((tab) => tab.id);
   }
   throw new Error("No active tab.");
 }

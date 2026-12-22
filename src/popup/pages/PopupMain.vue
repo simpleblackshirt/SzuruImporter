@@ -2,7 +2,7 @@
 import { useDark } from "@vueuse/core";
 import { getUrl, getPostInfoSummary } from "~/utils";
 import { TagDetails, PoolDetails, ScrapedPostDetails } from "~/models";
-import { isMobile } from "~/env";
+import { isMobile, isPanelSurface } from "~/env";
 import { cfg, usePopupStore } from "~/stores";
 import SzurubooruApi from "~/api";
 import { useRouter } from "vue-router";
@@ -13,6 +13,7 @@ import { useContentInfo } from "../composables/useContentInfo";
 import { useGrabPost } from "../composables/useGrabPost";
 import { useUpload, type UploadAttempt } from "../composables/useUpload";
 import { useKeyboardShortcuts } from "../composables/useShortcuts";
+import { armPopupStatePersistence, restorePopupState } from "../composables/usePopupStatePersistence";
 import { pushTagWithImplications } from "../composables/tagImplications";
 import {
   clearStagedState,
@@ -38,7 +39,7 @@ const szuru = computed(() => {
 const { isSearchingForSimilarPosts, enableAutoSearch, findSimilar, clickFindSimilar } = useSimilarSearch(szuru);
 const { loadTagCounts } = useTagCounts(szuru);
 const { fetchPostsInfo } = useContentInfo(pop.posts);
-const { grabPost, pickupStashedGrab } = useGrabPost({ enableAutoSearch, findSimilar, loadTagCounts, fetchPostsInfo });
+const { grabPost, pickupStashedGrab, watchStashedGrabs } = useGrabPost({ enableAutoSearch, findSimilar, loadTagCounts, fetchPostsInfo });
 const { upload } = useUpload({ szuru, selectedSite });
 
 // Staged (creation-card) entries of the current session, deduped by name -
@@ -323,16 +324,60 @@ function onResolutionLoaded(res: any) {
 }
 
 onMounted(async () => {
+  // The panel is the live surface for context-menu grabs while it is open
+  // (the background skips opening the popup then): consume stashes as they
+  // land. Registered before the opening chain so a grab arriving mid-chain
+  // queues behind this pickup instead of being lost.
+  if (isPanelSurface) {
+    watchStashedGrabs();
+  }
   if (pop.posts.length == 0) {
-    // A context-menu grab stashed by the background takes precedence over the
-    // active-tab auto-grab; "failed" shows the error banner instead, and only
-    // "none" (nothing stashed) falls through to grabPost().
+    // Opening precedence: a context-menu grab stashed by the background wins
+    // (right-clicking a different element deliberately replaces everything);
+    // next the persisted state - restored only while this surface still sits
+    // on the grabbed tab with an unchanged url, so focus-loss closes lose
+    // nothing but navigations never show stale info; only then the
+    // active-tab auto-grab.
     const picked = await pickupStashedGrab();
-    if (picked == "none") {
-      grabPost();
+    // The posts recheck covers a stash the live watcher picked up while this
+    // pickup queued behind it: its posts are already in the store and win
+    // over the restore / auto-grab, like any stash pickup.
+    if (picked == "none" && pop.posts.length == 0) {
+      const restored = await restorePopupState();
+      if (!restored) {
+        grabPost();
+      }
     }
   }
+  // Only now may the persistence writer run: earlier writes would serialize
+  // the still-empty store and clobber the state we just tried to restore.
+  armPopupStatePersistence();
 });
+
+// --- Side panel pop-out -----------------------------------------------------
+// The same page runs in the side panel/sidebar, which (unlike the action
+// popup) survives focus loss natively. Per-session pop-out only: the toolbar
+// button, the shortcut and the context menu keep opening the popup on both
+// engines. Hidden where the platform has no panel API (Android).
+const sidePanelAvailable = computed(
+  () => typeof (browser as any).sidePanel?.open === "function" || typeof browser.sidebarAction !== "undefined",
+);
+
+async function openSidePanel() {
+  try {
+    const sidePanel = (browser as any).sidePanel;
+    if (typeof sidePanel?.open === "function") {
+      const win = await browser.windows.getCurrent();
+      await sidePanel.open({ windowId: win.id });
+      window.close();
+    } else if (typeof browser.sidebarAction !== "undefined") {
+      await browser.sidebarAction.open();
+      window.close();
+    }
+  } catch (ex) {
+    console.error("Opening the side panel failed:", ex);
+  }
+}
 
 // --- Keyboard workflow -----------------------------------------------------
 // Shared shortcut wiring (Ctrl+Enter, plain keys, cheat sheet) lives in
@@ -615,7 +660,16 @@ useDark();
       <PopupSection>
         <template #header>
           <span>Basic info</span>
-          <AppIcon name="cog" class="cursor-pointer" @click="openOptionsPage" />
+          <span class="section-header-actions">
+            <AppIcon
+              v-if="sidePanelAvailable"
+              name="panel"
+              class="cursor-pointer"
+              title="Open in the side panel (stays open when you click away)"
+              @click="openSidePanel"
+            />
+            <AppIcon name="cog" class="cursor-pointer" @click="openOptionsPage" />
+          </span>
         </template>
 
         <div class="section-row" v-if="pop.selectedPost?.resolution || pop.selectedPost?.contentSize">
@@ -715,13 +769,23 @@ useDark();
     </div>
 
     <div class="popup-right">
-      <div class="popup-section">
+      <div class="popup-section post-picker">
         <select v-model="pop.selectedPostId">
           <!-- &#160;&#160; is used because duplicate space characters are usually removed by the browser. -->
           <option v-for="post in pop.posts" :key="post.id" :value="post.id">
             {{ post.name }} &#160;-&#160; {{ getPostInfoSummary(post) }}
           </option>
         </select>
+        <!-- Escape hatch for restored state: the persisted info only clears
+             on navigation or a new grab, so here is the manual new grab. -->
+        <button
+          class="post-picker-regrab"
+          title="Re-grab the current tab(s), discarding the shown state"
+          :disabled="pop.grabPipelineRunning"
+          @click="grabPost"
+        >
+          Re-grab
+        </button>
       </div>
 
       <div class="popup-section">
@@ -778,5 +842,25 @@ useDark();
 .has-merge-button {
   display: flex;
   justify-content: space-between;
+}
+
+.section-header-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.post-picker {
+  display: flex;
+  gap: 5px;
+
+  select {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .post-picker-regrab {
+    flex: 0 0 auto;
+  }
 }
 </style>

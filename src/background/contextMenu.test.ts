@@ -8,6 +8,7 @@ const testCtx = vi.hoisted(() => {
       sendMessage: vi.fn(),
       onInstalled: { addListener: vi.fn() },
       onStartup: { addListener: vi.fn() },
+      onConnect: { addListener: vi.fn() },
       // Absent on Chromium - set per test for the Firefox paths.
       getBrowserInfo: undefined as any,
     },
@@ -396,5 +397,79 @@ describe("rewrite tier (fallback after a failed element grab)", () => {
     expect(stashed.error).toBeUndefined();
     expect(stashed.scrapeResults.results[0].posts[0]).toEqual(grabbedPost);
     expect(testCtx.browserStub.storage.local.set).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("panel-open suppression", () => {
+  const tab = { id: 42, windowId: 8 };
+
+  /** Registers a panel presence port for a window on the module's listener. */
+  const connectPanel = (windowId: number) => {
+    const port = { name: `szuru-panel:${windowId}`, onDisconnect: { addListener: vi.fn() } };
+    const onConnect = testCtx.browserStub.runtime.onConnect.addListener.mock.calls.at(-1)![0];
+    onConnect(port);
+    return port;
+  };
+
+  it("stashes but does not open the popup when the panel is open in the grab's window", async () => {
+    testCtx.browserStub.tabs.sendMessage.mockResolvedValue(grabbedResponse);
+    const { onClicked } = await initMenu();
+
+    connectPanel(8);
+    await onClicked(clickInfo(), tab);
+
+    expect(testCtx.browserStub.storage.local.set).toHaveBeenCalledTimes(1);
+    expect(testCtx.browserStub.action.openPopup).not.toHaveBeenCalled();
+  });
+
+  it("opens the popup when the panel is open in another window", async () => {
+    testCtx.browserStub.tabs.sendMessage.mockResolvedValue(grabbedResponse);
+    const { onClicked } = await initMenu();
+
+    connectPanel(9);
+    await onClicked(clickInfo(), tab);
+
+    expect(testCtx.browserStub.storage.local.set).toHaveBeenCalledTimes(1);
+    expect(testCtx.browserStub.action.openPopup).toHaveBeenCalledTimes(1);
+  });
+
+  it("suppression covers failures too (the panel claims the banner)", async () => {
+    testCtx.browserStub.tabs.sendMessage.mockResolvedValue({ status: "no-container" });
+    const { onClicked } = await initMenu();
+
+    connectPanel(8);
+    await onClicked(clickInfo(), tab);
+
+    const [stash] = testCtx.browserStub.storage.local.set.mock.calls[0];
+    expect(stash.contextGrabStash.error).toContain("No post found under the right-clicked element.");
+    expect(testCtx.browserStub.action.openPopup).not.toHaveBeenCalled();
+  });
+
+  it("suppression covers the rewrite tier too", async () => {
+    testCtx.browserStub.tabs.sendMessage.mockResolvedValue({ status: "no-container" });
+    const { onClicked } = await initMenu();
+
+    connectPanel(8);
+    await onClicked(
+      clickInfo({
+        menuItemId: "szuru-grab-media",
+        srcUrl: "https://pbs.twimg.com/media/abc123?format=jpg&name=small",
+      }),
+      tab,
+    );
+
+    expect(testCtx.browserStub.storage.local.set).toHaveBeenCalledTimes(1);
+    expect(testCtx.browserStub.action.openPopup).not.toHaveBeenCalled();
+  });
+
+  it("opens the popup again once the panel closed (port dropped)", async () => {
+    testCtx.browserStub.tabs.sendMessage.mockResolvedValue(grabbedResponse);
+    const { onClicked } = await initMenu();
+
+    const port = connectPanel(8);
+    port.onDisconnect.addListener.mock.calls[0][0]();
+    await onClicked(clickInfo(), tab);
+
+    expect(testCtx.browserStub.action.openPopup).toHaveBeenCalledTimes(1);
   });
 });

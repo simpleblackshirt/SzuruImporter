@@ -22,6 +22,7 @@ const testCtx = vi.hoisted(() => {
       getURL: (path: string) => `moz-extension://test-uuid/${path.replace(/^\//, "")}`,
       getManifest: () => ({ manifest_version: 3, permissions: [] }),
       onMessage: { addListener: vi.fn() },
+      onConnect: { addListener: vi.fn() },
       sendMessage: vi.fn().mockResolvedValue(undefined),
       onInstalled: { addListener: vi.fn() },
       onStartup: { addListener: vi.fn() },
@@ -32,7 +33,13 @@ const testCtx = vi.hoisted(() => {
     // undefined key reads as "namespace absent" - the Android case the guards
     // in main.ts/contextMenu.ts exist for. This exercises exactly that path.
     contextMenus: undefined as any,
-    tabs: { TAB_ID_NONE: -1, create: vi.fn() },
+    tabs: {
+      TAB_ID_NONE: -1,
+      create: vi.fn(),
+      // Registered by background/sessionState at import time.
+      onUpdated: { addListener: vi.fn() },
+      onRemoved: { addListener: vi.fn() },
+    },
     // The dev-only contentScriptHMR dynamic import fires on every module load
     // (same shape as main.test.ts's stub).
     webNavigation: { onCommitted: { addListener: vi.fn() } },

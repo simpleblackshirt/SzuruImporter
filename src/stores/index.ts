@@ -3,6 +3,7 @@ import deepMerge from "deepmerge";
 import {
   type TagDetails,
   getDefaultTagCategories,
+  type GrabIdentity,
   type ScrapedPostDetails,
   type SetPostUploadInfoData,
   type SzuruSiteConfig,
@@ -92,6 +93,13 @@ export const usePopupStore = defineStore("popup", {
     isSearchingForSimilarPosts: 0,
     /** Failure message of a picked-up context-menu grab, shown as a banner. */
     contextGrabError: undefined as string | undefined,
+    /**
+     * Where the current posts came from (tab ids + urls + window). Recorded
+     * by both grab entry points and persisted with the state: the restore
+     * guard only offers persisted info while the active tab is still one of
+     * these tabs on the same url (see usePopupStatePersistence).
+     */
+    grab: undefined as GrabIdentity | undefined,
     /**
      * True while a grab's post-population pipeline is in flight (lofter
      * permalink upgrade, content resolution, info probes): content urls may

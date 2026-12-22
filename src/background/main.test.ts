@@ -12,6 +12,7 @@ const testCtx = vi.hoisted(() => {
       getURL: (path: string) => `moz-extension://test-uuid/${path.replace(/^\//, "")}`,
       getManifest: () => ({ manifest_version: 3, permissions: [...permissions] }),
       onMessage: { addListener: vi.fn() },
+      onConnect: { addListener: vi.fn() },
       sendMessage: vi.fn(),
       onInstalled: { addListener: vi.fn() },
       onStartup: { addListener: vi.fn() },
@@ -29,6 +30,9 @@ const testCtx = vi.hoisted(() => {
       remove: vi.fn().mockResolvedValue(undefined),
       executeScript: vi.fn().mockResolvedValue([]),
       sendMessage: vi.fn(),
+      // Registered by background/sessionState at import time.
+      onUpdated: { addListener: vi.fn() },
+      onRemoved: { addListener: vi.fn() },
     },
     webRequest: { onBeforeSendHeaders: { addListener: addOnBeforeSendHeadersListener } },
     declarativeNetRequest: { updateSessionRules },

@@ -2,6 +2,7 @@ import type { Menus, Tabs } from "webextension-polyfill";
 import type { ScrapeResults } from "neo-scraper";
 import { getErrorMessage } from "~/utils";
 import { BrowserCommand, GrabElementResult, GrabPostElementCommandData } from "~/models";
+import { isPanelOpenIn } from "./panel";
 import { siteAdapters } from "~/sites";
 import { rewriteMediaUrl } from "~/sites/mediaRewrites";
 
@@ -43,12 +44,16 @@ const contextMenusSupported = typeof browser.contextMenus !== "undefined";
  */
 
 /**
- * storage.local contract shared with the popup (useGrabPost.pickupStashedGrab):
+ * storage.local contract shared with the consuming surfaces
+ * (useGrabPost.pickupStashedGrab):
  * success: { grabbedAt, targetUrl, scrapeResults: <plain JSON ScrapeResults> },
  * failure: { grabbedAt, targetUrl, error }.
- * Single slot - a new grab overwrites an unpicked one, the popup removes the
- * key after consuming it. Failures are surfaced INSIDE the popup (no
- * notifications by design), so a failed grab auto-opens the popup too.
+ * Single slot - a new grab overwrites an unpicked one, the consumer removes
+ * the key after pickup. Failures are surfaced INSIDE the consuming surface
+ * (no notifications by design). The consumer is the popup, opened after the
+ * stash - unless the side panel is open in the grabbed tab's window, in
+ * which case it picks the stash up live and the popup stays closed (see
+ * surfaceGrab / panel.ts).
  */
 
 /**
@@ -145,6 +150,20 @@ async function stashGrab(value: Record<string, unknown>, tab: Tabs.Tab) {
   });
 }
 
+/**
+ * Stashes the grab and hands it to a surface. With the side panel open in
+ * the grabbed tab's window it consumes the stash live
+ * (useGrabPost.watchStashedGrabs) - opening the popup on top of it would
+ * steal focus for a duplicated surface. Everywhere else the popup opens as
+ * before.
+ */
+async function surfaceGrab(value: Record<string, unknown>, tab: Tabs.Tab) {
+  await stashGrab(value, tab);
+  if (!isPanelOpenIn(tab.windowId)) {
+    await openPopupForGrab();
+  }
+}
+
 async function openPopupForGrab() {
   try {
     // Supported browsers only (menu is gated on this) - a rejection here is
@@ -173,25 +192,22 @@ async function dispatchGrab(info: Menus.OnClickData, tab?: Tabs.Tab) {
     // as a regular success.
     const rewritten = rewriteMediaUrl(info.srcUrl ?? info.linkUrl, info.pageUrl ?? "");
     if (rewritten) {
-      await stashGrab({ targetUrl: info.srcUrl ?? info.linkUrl ?? info.pageUrl ?? "", scrapeResults: rewritten }, tab);
-      await openPopupForGrab();
+      await surfaceGrab({ targetUrl: info.srcUrl ?? info.linkUrl ?? info.pageUrl ?? "", scrapeResults: rewritten }, tab);
       return;
     }
 
-    // Open the popup and let it claim the failure via the banner. The element
-    // grab's failure state (which stage came up empty, or why the content
-    // script was unreachable) rides in details.
+    // Hand the failure to the surface's banner. The element grab's failure
+    // state (which stage came up empty, or why the content script was
+    // unreachable) rides in details.
     const detailLine = grabbed.details ? ` [${grabbed.details}]` : ` [${grabbed.status}]`;
-    await stashGrab(
+    await surfaceGrab(
       { targetUrl: info.pageUrl ?? "", error: "No post found under the right-clicked element." + detailLine },
       tab,
     );
-    await openPopupForGrab();
     return;
   }
 
-  await stashGrab({ targetUrl: info.pageUrl ?? "", scrapeResults }, tab);
-  await openPopupForGrab();
+  await surfaceGrab({ targetUrl: info.pageUrl ?? "", scrapeResults }, tab);
 }
 
 function onInstalledOrStartup() {

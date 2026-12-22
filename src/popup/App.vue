@@ -2,12 +2,27 @@
 import { onMounted } from "vue";
 import { BrowserCommand, SetPostUploadInfoData, SetExactPostId } from "~/models";
 import { Runtime } from "webextension-polyfill";
+import { isPanelSurface } from "~/env";
 import { cfg, useMergeStore, usePopupStore } from "~/stores";
 import { refreshTagCategoryColorMap } from "~/dynamicStyle";
 import { registerPopupReferrerListener } from "~/webRequest/popupReferrer";
+import { usePopupStatePersistence } from "~/popup/composables/usePopupStatePersistence";
+import { usePanelPresence } from "~/popup/composables/usePanelPresence";
 
 const pop = usePopupStore();
 const merge = useMergeStore();
+
+// Blur-survival: mirror the store into storage.session and adopt the other
+// surface's (popup <-> side panel) writes. Runs for the whole page lifetime,
+// across route changes; the writer is armed by PopupMain once the opening
+// chain (stash pickup -> restore -> grab) has decided the initial state.
+usePopupStatePersistence();
+
+// The background's panel-open signal (contextMenu.ts skips opening the popup
+// when the panel is open in the grabbed tab's window): a window-scoped
+// runtime port, kept alive and reconnected for the page's lifetime. Gates
+// itself on isPanelSurface - the popup surface stays silent.
+usePanelPresence();
 
 let el: any;
 watch(
@@ -71,7 +86,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="popup-container">
+  <div class="popup-container" :class="{ panel: isPanelSurface }">
     <router-view />
   </div>
 </template>

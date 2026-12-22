@@ -17,6 +17,7 @@ const testCtx = vi.hoisted(() => {
         set: vi.fn().mockResolvedValue(undefined),
         remove: vi.fn().mockResolvedValue(undefined),
       },
+      onChanged: { addListener: vi.fn() },
     },
   };
   return { browserStub };
@@ -226,5 +227,194 @@ describe("grabPost (tab grab, regression guard)", () => {
     expect(pop.posts).toHaveLength(1);
     expect(pop.posts[0].name).toBe("[twitter] Post 1");
     expect(testCtx.browserStub.tabs.sendMessage).toHaveBeenCalledWith(1, expect.objectContaining({ name: "grab_post" }));
+  });
+
+  it("records the grab identity (source tabs + urls + window) for the restore guard", async () => {
+    const { pop, grabPost } = await makeComposable();
+    testCtx.browserStub.tabs.query.mockResolvedValue([
+      { id: 1, windowId: 3, url: "https://x.com/1", highlighted: true },
+      { id: 2, windowId: 3, url: "https://x.com/2", highlighted: true },
+    ]);
+    // Only the first tab answers; the merge path reuses the response's result
+    // objects by reference, so two same-engine answers would double the posts
+    // on the shared fixture. The second tab failing exercises the skip path.
+    testCtx.browserStub.tabs.sendMessage
+      .mockResolvedValueOnce(stashedScrapeResults)
+      .mockRejectedValueOnce(new Error("no content script"));
+
+    await grabPost();
+
+    expect(pop.posts).toHaveLength(1);
+    expect(pop.grab).toEqual({
+      windowId: 3,
+      sourceTabs: [
+        { id: 1, url: "https://x.com/1" },
+        { id: 2, url: "https://x.com/2" },
+      ],
+    });
+  });
+
+  it("still grabs when the tab objects carry no url (identity just weakens)", async () => {
+    const { pop, grabPost } = await makeComposable();
+    testCtx.browserStub.tabs.query.mockResolvedValue([{ id: 1, windowId: 3, highlighted: true }]);
+    testCtx.browserStub.tabs.sendMessage.mockResolvedValue(stashedScrapeResults);
+
+    await grabPost();
+
+    expect(pop.posts).toHaveLength(1);
+    expect(pop.grab).toEqual({ windowId: 3, sourceTabs: [{ id: 1, url: undefined }] });
+  });
+});
+
+describe("stash grab identity", () => {
+  it("adopts the background-recorded identity from the stash", async () => {
+    const { pop, pickupStashedGrab } = await makeComposable();
+    const stash = {
+      grabbedAt: Date.now(),
+      targetUrl: "https://x.com/status/123",
+      grab: { windowId: 7, sourceTabs: [{ id: 9, url: "https://x.com/status/123" }] },
+      scrapeResults: stashedScrapeResults,
+    };
+    testCtx.browserStub.storage.local.get.mockResolvedValue({ contextGrabStash: stash });
+
+    await pickupStashedGrab();
+
+    expect(pop.grab).toEqual({ windowId: 7, sourceTabs: [{ id: 9, url: "https://x.com/status/123" }] });
+  });
+
+  it("tolerates a malformed stash identity (the grab just is not restorable)", async () => {
+    const { pop, pickupStashedGrab } = await makeComposable();
+    const stash = {
+      grabbedAt: Date.now(),
+      targetUrl: "https://x.com/status/123",
+      grab: { sourceTabs: "garbage" },
+      scrapeResults: stashedScrapeResults,
+    };
+    testCtx.browserStub.storage.local.get.mockResolvedValue({ contextGrabStash: stash });
+
+    await pickupStashedGrab();
+
+    expect(pop.posts).toHaveLength(1);
+    expect(pop.grab).toBeUndefined();
+  });
+});
+
+describe("watchStashedGrabs (panel live pickup)", () => {
+  const stashListener = () =>
+    testCtx.browserStub.storage.onChanged.addListener.mock.calls.at(-1)![0] as (
+      changes: Record<string, { newValue?: unknown }>,
+      area: string,
+    ) => void;
+
+  /** Lets the queued pickup(s) of a fired change run to completion. */
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  const fireStashWrite = (stash: unknown, area = "local") =>
+    stashListener()({ contextGrabStash: { newValue: stash } }, area);
+
+  it("populates the store when a stash write lands", async () => {
+    const { pop, watchStashedGrabs } = await makeComposable();
+    watchStashedGrabs();
+    const stash = { grabbedAt: Date.now(), targetUrl: "", scrapeResults: stashedScrapeResults };
+    testCtx.browserStub.storage.local.get.mockResolvedValue({ contextGrabStash: stash });
+
+    fireStashWrite(stash);
+    await settle();
+
+    expect(pop.posts).toHaveLength(1);
+    expect(pop.posts[0].name).toBe("[twitter] Post 1");
+    expect(pop.selectedPostId).toBe(pop.posts[0].id);
+    expect(testCtx.browserStub.storage.local.remove).toHaveBeenCalledWith("contextGrabStash");
+  });
+
+  it("surfaces a failure stash as the banner instead of posts", async () => {
+    const { pop, watchStashedGrabs } = await makeComposable();
+    watchStashedGrabs();
+    const stash = { grabbedAt: Date.now(), targetUrl: "", error: "No post found under the right-clicked element." };
+    testCtx.browserStub.storage.local.get.mockResolvedValue({ contextGrabStash: stash });
+
+    fireStashWrite(stash);
+    await settle();
+
+    expect(pop.contextGrabError).toBe("No post found under the right-clicked element.");
+    expect(pop.posts).toHaveLength(0);
+    expect(testCtx.browserStub.storage.local.remove).toHaveBeenCalledWith("contextGrabStash");
+  });
+
+  it("ignores removals, other areas and other keys", async () => {
+    const { pop, watchStashedGrabs } = await makeComposable();
+    watchStashedGrabs();
+
+    // A removal is this surface's own consumption echo - never re-pickup.
+    fireStashWrite(undefined);
+    // The stash lives in storage.local only.
+    fireStashWrite({ grabbedAt: Date.now(), targetUrl: "" }, "session");
+    // Keys other than the stash never trigger a pickup.
+    stashListener()({ someOtherKey: { newValue: 1 } }, "local");
+    await settle();
+
+    expect(testCtx.browserStub.storage.local.get).not.toHaveBeenCalled();
+    expect(pop.posts).toHaveLength(0);
+  });
+
+  it("does not delete a grab that arrived while a pickup was running (consumes exactly what was read)", async () => {
+    const { pop, watchStashedGrabs } = await makeComposable();
+    watchStashedGrabs();
+    const older = { grabbedAt: Date.now() - 2000, targetUrl: "", scrapeResults: stashedScrapeResults };
+    const fresh = { grabbedAt: Date.now(), targetUrl: "", scrapeResults: stashedScrapeResults };
+    // The pickup reads the older stash; by the time its cleanup runs, the
+    // background has replaced the slot with a fresh grab (fired the watcher,
+    // queued behind this pickup). The cleanup must leave the fresh stash in
+    // place for the next pickup.
+    testCtx.browserStub.storage.local.get
+      .mockResolvedValueOnce({ contextGrabStash: older })
+      .mockResolvedValue({ contextGrabStash: fresh });
+
+    fireStashWrite(older);
+    await settle();
+
+    expect(pop.posts).toHaveLength(1);
+    expect(testCtx.browserStub.storage.local.remove).not.toHaveBeenCalled();
+
+    // The queued pickup for the fresh grab consumes it normally.
+    fireStashWrite(fresh);
+    await settle();
+
+    expect(testCtx.browserStub.storage.local.remove).toHaveBeenCalledWith("contextGrabStash");
+    expect(pop.posts).toHaveLength(1);
+  });
+
+  it("runs overlapping grabs' pickups one at a time", async () => {
+    const { pop, watchStashedGrabs, deps } = await makeComposable();
+    watchStashedGrabs();
+    cfg.value.fetchPostInfo = true;
+    let stored: unknown = undefined;
+    testCtx.browserStub.storage.local.get.mockImplementation(async () => ({ contextGrabStash: stored }));
+    let releasePipeline!: () => void;
+    const pipelineGate = new Promise<void>((resolve) => (releasePipeline = resolve));
+    deps.fetchPostsInfo.mockImplementation(async () => {
+      await pipelineGate;
+    });
+
+    const first = { grabbedAt: Date.now(), targetUrl: "", scrapeResults: stashedScrapeResults };
+    stored = first;
+    fireStashWrite(first);
+    await settle();
+    expect(deps.fetchPostsInfo).toHaveBeenCalledTimes(1);
+
+    // A second grab lands while the first pickup's pipeline is still running:
+    // its pickup must queue, not interleave store mutations.
+    const second = { grabbedAt: Date.now() + 1, targetUrl: "", scrapeResults: stashedScrapeResults };
+    stored = second;
+    fireStashWrite(second);
+    await settle();
+    expect(deps.fetchPostsInfo).toHaveBeenCalledTimes(1);
+
+    releasePipeline();
+    await settle();
+    await settle();
+    expect(deps.fetchPostsInfo).toHaveBeenCalledTimes(2);
+    expect(pop.posts).toHaveLength(1);
+    expect(testCtx.browserStub.storage.local.remove).toHaveBeenCalledWith("contextGrabStash");
   });
 });

@@ -1,0 +1,181 @@
+import { watchDebounced } from "@vueuse/core";
+import { POPUP_SESSION_STATE_KEY, isPersistedPopupState, toGrabIdentity } from "~/models";
+import type { GrabIdentity } from "~/models";
+import { usePopupStore } from "~/stores";
+import { revivePopupState, serializePopupState } from "./popupStateSnapshot";
+
+/**
+ * Blur-survival for the action popup: the browser force-closes the popup on
+ * focus loss and its whole JS context dies with it, so the store is
+ * continuously mirrored into storage.session. Reopening restores the state
+ * INSTEAD of re-scraping - unless the grab went stale (see GrabIdentity):
+ * the source tab navigated, was closed (background listeners in
+ * background/sessionState.ts), or a context-menu grab replaced everything
+ * (the stash pickup always runs first in PopupMain's onMounted chain).
+ *
+ * The same module powers the side panel surface: both surfaces run this
+ * composable and adopt each other's writes via storage.onChanged, so at most
+ * one debounced write happens per mutation no matter which surface is open.
+ */
+
+/** Write gating: armed once the opening surface finished its pickup ->
+ * restore -> grab chain, so the initial empty store can never clobber the
+ * persisted state before it was read (PopupMain calls this). */
+let armed = false;
+/** Serialized form of what this surface last wrote/adopted - collapses
+ * self-echoes and the write-back of a just-adopted remote state. */
+let lastSerialized: string | undefined;
+/** True while applying an incoming remote state, so the deep watcher it
+ * triggers does not turn the adoption into a write. */
+let adopting = false;
+
+export function armPopupStatePersistence() {
+  armed = true;
+}
+
+/**
+ * Restores the persisted state into the store. Returns false when there is
+ * nothing usable (nothing stored, unparseable, or the grab went stale) so
+ * the caller falls through to a fresh grab.
+ */
+export async function restorePopupState(): Promise<boolean> {
+  const pop = usePopupStore();
+
+  let stored: unknown;
+  try {
+    stored = (await browser.storage.session.get(POPUP_SESSION_STATE_KEY))[POPUP_SESSION_STATE_KEY];
+  } catch (ex) {
+    console.error("Reading the persisted popup state failed:", ex);
+    return false;
+  }
+
+  if (!isPersistedPopupState(stored) || stored.posts.length == 0) {
+    return false;
+  }
+
+  // The identity is validated structurally first: a malformed grab can never
+  // decide a restore.
+  const grab = toGrabIdentity(stored.grab);
+  if (!grab || !(await grabStillValid(grab))) {
+    return false;
+  }
+
+  const revived = revivePopupState({ ...stored, grab });
+  pop.posts.splice(0, pop.posts.length, ...revived.posts);
+  pop.selectedPostId = revived.selectedPostId;
+  pop.contextGrabError = revived.contextGrabError;
+  pop.grab = grab;
+  // Reverse searches in flight died with the previous popup context; the
+  // completed results themselves ride along on the posts.
+  pop.isSearchingForSimilarPosts = 0;
+  // The revived state is local now - persisting it back would be an echo.
+  lastSerialized = JSON.stringify({ ...stored, grab });
+  return true;
+}
+
+/**
+ * Restore guard: the opening surface must sit on one of the grabbed source
+ * tabs, in the same window, on the same url. Url checks are skipped when
+ * either side is unknown (permission edge) - the background navigation
+ * listener stays the authoritative invalidator.
+ */
+async function grabStillValid(grab: GrabIdentity): Promise<boolean> {
+  const tabs = await browser.tabs.query({ active: true, currentWindow: true });
+  const active = tabs[0];
+  if (!active?.id) {
+    return false;
+  }
+  const source = grab.sourceTabs.find((x) => x.id == active.id);
+  if (!source) {
+    return false;
+  }
+  if (grab.windowId !== undefined && active.windowId !== undefined && grab.windowId != active.windowId) {
+    return false;
+  }
+  if (source.url !== undefined && active.url !== undefined && active.url !== source.url) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Starts the writer and the remote-adopt listener. Runs once per extension
+ * page (popup AND side panel surface - App.vue), surviving route changes
+ * within the surface. Writes are debounced: a popup close on focus loss is a
+ * hard teardown with no unload events, so state must always be already
+ * persisted, not persisted on close.
+ */
+export function usePopupStatePersistence() {
+  const pop = usePopupStore();
+
+  async function persistNow() {
+    if (!armed || adopting) {
+      return;
+    }
+    const state = serializePopupState(pop);
+    const json = state === undefined ? undefined : JSON.stringify(state);
+    if (json === lastSerialized) {
+      return;
+    }
+    lastSerialized = json;
+    try {
+      if (state === undefined) {
+        await browser.storage.session.remove(POPUP_SESSION_STATE_KEY);
+      } else {
+        await browser.storage.session.set({ [POPUP_SESSION_STATE_KEY]: state });
+      }
+    } catch (ex) {
+      console.error("Persisting the popup state failed:", ex);
+    }
+  }
+
+  watchDebounced(
+    () => [pop.posts, pop.selectedPostId, pop.contextGrabError, pop.grab],
+    () => persistNow(),
+    { deep: true, debounce: 300, maxWait: 1000 },
+  );
+
+  function adoptState(incoming: unknown) {
+    adopting = true;
+    try {
+      if (isPersistedPopupState(incoming) && incoming.posts.length > 0) {
+        const revived = revivePopupState(incoming);
+        pop.posts.splice(0, pop.posts.length, ...revived.posts);
+        pop.selectedPostId = revived.selectedPostId;
+        pop.contextGrabError = revived.contextGrabError;
+        pop.grab = toGrabIdentity(incoming.grab);
+      } else {
+        // Cleared elsewhere (navigation invalidation, a finished fresh grab
+        // with no results): mirror the emptiness so both surfaces agree.
+        pop.posts.splice(0);
+        pop.selectedPostId = undefined;
+        pop.contextGrabError = undefined;
+        pop.grab = undefined;
+      }
+      lastSerialized = incoming === undefined || incoming === null ? undefined : JSON.stringify(incoming);
+    } finally {
+      adopting = false;
+    }
+  }
+
+  const onChanged = (changes: Record<string, { newValue?: unknown }>, area: string) => {
+    if (area !== "session" || !(POPUP_SESSION_STATE_KEY in changes)) {
+      return;
+    }
+    const incoming = changes[POPUP_SESSION_STATE_KEY].newValue;
+    const incomingJson = incoming === undefined || incoming === null ? undefined : JSON.stringify(incoming);
+    // Data states are skipped when they are our own echo; CLEARS are always
+    // adopted (splicing an already-empty store is a no-op, and the initial
+    // lastSerialized === undefined must not swallow a background navigation
+    // invalidation that lands before this surface's first write).
+    if (incomingJson !== undefined && incomingJson === lastSerialized) {
+      return;
+    }
+    adoptState(incoming);
+  };
+
+  // No listener cleanup: this composable runs once per extension page
+  // (App.vue) for the page's whole lifetime - the popup / panel closing IS
+  // the teardown, and there is no component-scope unmount to hook.
+  browser.storage.onChanged.addListener(onChanged);
+}
