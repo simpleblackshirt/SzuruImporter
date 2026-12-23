@@ -1,4 +1,4 @@
-import { watchDebounced } from "@vueuse/core";
+import { watch } from "vue";
 import { POPUP_SESSION_STATE_KEY, isPersistedPopupState, toGrabIdentity } from "~/models";
 import type { GrabIdentity } from "~/models";
 import { usePopupStore } from "~/stores";
@@ -15,7 +15,7 @@ import { revivePopupState, serializePopupState } from "./popupStateSnapshot";
  *
  * The same module powers the side panel surface: both surfaces run this
  * composable and adopt each other's writes via storage.onChanged, so at most
- * one debounced write happens per mutation no matter which surface is open.
+ * one write happens per mutation no matter which surface is open.
  */
 
 /** Write gating: armed once the opening surface finished its pickup ->
@@ -143,10 +143,19 @@ export async function flushPopupState() {
 export function usePopupStatePersistence() {
   const pop = usePopupStore();
 
-  watchDebounced(
+  // IMMEDIATE write per mutation - deliberately no debounce. A popup close
+  // is a hard teardown with no unload events, and even the blur/pagehide
+  // flushes below can lose an in-flight write when the surface dies in the
+  // same tick as the focus change. The only teardown-proof moment for a
+  // write is AT the mutation: a tag added seconds before unfocusing is then
+  // in storage.session no matter how the surface dies. storage.session is
+  // in-memory and the state is a few KB, so per-keystroke writes on the
+  // source textarea are cheap; self-echoes are suppressed via lastSerialized
+  // and the other surface's adoption is guarded by `adopting`.
+  watch(
     () => [pop.posts, pop.selectedPostId, pop.contextGrabError, pop.grab],
     () => persistNow(),
-    { deep: true, debounce: 150, maxWait: 1000 },
+    { deep: true },
   );
 
   function adoptState(incoming: unknown) {

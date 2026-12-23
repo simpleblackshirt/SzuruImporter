@@ -242,6 +242,25 @@ describe("usePopupStatePersistence writer", () => {
     }
   });
 
+  it("writes at mutation time - no debounce window a teardown could lose edits in", async () => {
+    const mod = await freshModule();
+    setActivePinia(createPinia());
+    const pop = usePopupStore();
+    mod.usePopupStatePersistence();
+    mod.armPopupStatePersistence();
+
+    pop.posts.push(makeStoredState().posts[0] as any);
+    // No timers, no teardown intent: the mutation itself must have written.
+    // This is the regression guard for the debounced writer, where a popup
+    // closing inside the debounce window dropped the edits entirely.
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(testCtx.browserStub.storage.session.set).toHaveBeenCalledTimes(1);
+    const written = testCtx.browserStub.storage.session.set.mock.calls[0][0] as Record<string, any>;
+    expect(written[POPUP_SESSION_STATE_KEY].posts).toHaveLength(1);
+  });
+
   it("clears the key when the store empties", async () => {
     const { armPopupStatePersistence, usePopupStatePersistence } = await freshModule();
     vi.useFakeTimers();
