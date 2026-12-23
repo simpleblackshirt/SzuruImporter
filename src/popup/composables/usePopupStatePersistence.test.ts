@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from "pinia";
 const testCtx = vi.hoisted(() => {
   const sessionListeners: Array<(changes: any, area: string) => void> = [];
   const sessionData = new Map<string, unknown>();
+  const teardownListeners: Array<{ target: any; type: string; fn: any }> = [];
   const browserStub = {
     tabs: {
       query: vi.fn().mockResolvedValue([]),
@@ -11,6 +12,7 @@ const testCtx = vi.hoisted(() => {
     storage: {
       local: {
         get: vi.fn().mockResolvedValue({}),
+        set: vi.fn().mockResolvedValue(undefined),
         remove: vi.fn().mockResolvedValue(undefined),
       },
       session: {
@@ -32,16 +34,32 @@ const testCtx = vi.hoisted(() => {
     },
     sessionListeners,
     sessionData,
+    teardownListeners,
     emitSessionChange(key: string, newValue: unknown) {
       for (const fn of [...sessionListeners]) fn({ [key]: { newValue } }, "session");
     },
   };
-  return { browserStub };
+  return { browserStub, teardownListeners };
 });
 
 // unplugin-auto-import turns the global `browser` into an import of webextension-polyfill,
 // which throws outside of a real extension environment.
 vi.mock("webextension-polyfill", () => testCtx.browserStub);
+
+// The composable registers teardown listeners on the persistent window /
+// document, but every test builds a fresh module (fresh armed flag). Without
+// a purge, dispatching blur in test N would also fire tests 1..N-1 writers -
+// each still armed inside its own closure. Record and remove between tests.
+const realWindowAdd = window.addEventListener.bind(window);
+const realDocumentAdd = document.addEventListener.bind(document);
+window.addEventListener = ((type: string, fn: any, options?: any) => {
+  if (type === "blur" || type === "pagehide") testCtx.teardownListeners.push({ target: window, type, fn });
+  return realWindowAdd(type, fn, options);
+}) as any;
+document.addEventListener = ((type: string, fn: any, options?: any) => {
+  if (type === "visibilitychange") testCtx.teardownListeners.push({ target: document, type, fn });
+  return realDocumentAdd(type, fn, options);
+}) as any;
 
 import { POPUP_SESSION_STATE_KEY } from "~/models";
 import { usePopupStore } from "~/stores";
@@ -85,6 +103,11 @@ beforeEach(() => {
   testCtx.browserStub.sessionData.clear();
   testCtx.browserStub.sessionListeners.length = 0;
   testCtx.browserStub.tabs.query.mockResolvedValue([]);
+  // Detach the previous test module's teardown listeners (see the patch note
+  // above the imports).
+  for (const { target, type, fn } of testCtx.teardownListeners.splice(0)) {
+    target.removeEventListener(type, fn);
+  }
 });
 
 describe("restorePopupState", () => {
@@ -303,5 +326,78 @@ describe("usePopupStatePersistence multi-surface sync", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("teardown flushes", () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  async function armedWriter() {
+    const mod = await freshModule();
+    setActivePinia(createPinia());
+    const pop = usePopupStore();
+    mod.usePopupStatePersistence();
+    mod.armPopupStatePersistence();
+    return { pop, flushPopupState: mod.flushPopupState };
+  }
+
+  it("flushPopupState writes immediately, bypassing the debounce", async () => {
+    const { pop, flushPopupState } = await armedWriter();
+
+    pop.posts.push(makeStoredState().posts[0] as any);
+    await flushPopupState();
+
+    expect(testCtx.browserStub.storage.session.set).toHaveBeenCalledTimes(1);
+    const written = testCtx.browserStub.storage.session.set.mock.calls[0][0] as Record<string, any>;
+    expect(written[POPUP_SESSION_STATE_KEY].posts).toHaveLength(1);
+  });
+
+  it("blur flushes edits that the debounce would lose on focus-loss teardown", async () => {
+    const { pop } = await armedWriter();
+
+    pop.posts.push(makeStoredState().posts[0] as any);
+    // No timer advance: the teardown intent must flush ahead of the debounce.
+    window.dispatchEvent(new Event("blur"));
+    await settle();
+
+    expect(testCtx.browserStub.storage.session.set).toHaveBeenCalledTimes(1);
+  });
+
+  it("pagehide flushes pending edits", async () => {
+    const { pop } = await armedWriter();
+
+    pop.posts.push(makeStoredState().posts[0] as any);
+    window.dispatchEvent(new Event("pagehide"));
+    await settle();
+
+    expect(testCtx.browserStub.storage.session.set).toHaveBeenCalledTimes(1);
+  });
+
+  it("visibilitychange to hidden flushes pending edits", async () => {
+    const { pop } = await armedWriter();
+    const visibilitySpy = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+
+    try {
+      pop.posts.push(makeStoredState().posts[0] as any);
+      document.dispatchEvent(new Event("visibilitychange"));
+      await settle();
+
+      expect(testCtx.browserStub.storage.session.set).toHaveBeenCalledTimes(1);
+    } finally {
+      visibilitySpy.mockRestore();
+    }
+  });
+
+  it("respects the arming guard even on teardown intents", async () => {
+    const mod = await freshModule();
+    setActivePinia(createPinia());
+    const pop = usePopupStore();
+    mod.usePopupStatePersistence();
+
+    pop.posts.push(makeStoredState().posts[0] as any);
+    window.dispatchEvent(new Event("blur"));
+    await settle();
+
+    expect(testCtx.browserStub.storage.session.set).not.toHaveBeenCalled();
   });
 });

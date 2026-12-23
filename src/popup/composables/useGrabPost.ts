@@ -1,7 +1,14 @@
 import { ScrapeResults } from "neo-scraper";
 import type { Ref } from "vue";
 import type { Tabs } from "webextension-polyfill";
-import { BrowserCommand, ScrapedPostDetails, toGrabIdentity } from "~/models";
+import {
+  BrowserCommand,
+  POPUP_SESSION_STATE_KEY,
+  ScrapedPostDetails,
+  isPersistedPopupState,
+  toGrabIdentity,
+} from "~/models";
+import type { GrabIdentity } from "~/models";
 import { fetchLofterPermalinkHtml, upgradeLofterPosts } from "~/sites/lofterUpgrade";
 import { cfg, usePopupStore } from "~/stores";
 import { resolvePostsContent } from "./useContentResolve";
@@ -160,12 +167,40 @@ export function useGrabPost(deps: GrabPostDeps) {
     }
   }
 
+  /** Identity match: some source tab id, same url when both sides know it. */
+  function sameGrabIdentity(a: GrabIdentity, b: GrabIdentity): boolean {
+    return b.sourceTabs.some((st) =>
+      a.sourceTabs.some((ss) => ss.id == st.id && (ss.url === undefined || st.url === undefined || ss.url == st.url)),
+    );
+  }
+
+  /**
+   * Whether a stash targets the session the user is already working on: the
+   * live store's grab (panel live pickup - the store IS the session) or the
+   * persisted session's grab (popup mount path - the store is still empty).
+   */
+  async function isSameGrabContext(identity: GrabIdentity): Promise<boolean> {
+    if (pop.grab && sameGrabIdentity(pop.grab, identity)) {
+      return true;
+    }
+    try {
+      const storedSession = (await browser.storage.session.get(POPUP_SESSION_STATE_KEY))[POPUP_SESSION_STATE_KEY];
+      const sessionIdentity = isPersistedPopupState(storedSession) ? toGrabIdentity(storedSession.grab) : undefined;
+      return sessionIdentity != undefined && sameGrabIdentity(sessionIdentity, identity);
+    } catch (ex) {
+      console.error("Reading the persisted popup state failed:", ex);
+      return false;
+    }
+  }
+
   /**
    * Picks up a context-menu stash written by the background. Returns:
    * - "picked": posts materialized into the popup,
    * - "failed": the grab failed; the error banner is shown instead (the tab
    *   auto-grab must NOT run - the user aimed at a post, not at the page),
-   * - "none": nothing usable, caller falls through to the tab grab.
+   * - "none": nothing usable - or a same-context re-grab, which is a REOPEN
+   *   of the session rather than a replacement (see below) - caller falls
+   *   through to the restore / keeps the live state.
    * The stash key is removed once consumed, so a popup crash never loses a grab.
    */
   async function pickupStashedGrab(): Promise<"picked" | "failed" | "none"> {
@@ -183,6 +218,22 @@ export function useGrabPost(deps: GrabPostDeps) {
 
     if (typeof stored.grabbedAt != "number" || Date.now() - stored.grabbedAt > STASH_TTL_MS) {
       await removeStash(typeof stored.grabbedAt == "number" ? stored.grabbedAt : undefined);
+      return "none";
+    }
+
+    // A stash whose identity matches the session the user is already working
+    // on is a REOPEN, not a replacement: re-right-clicking an element of the
+    // same page is the common way to bring the popup back, and replacing the
+    // session with a fresh scrape of the same post would drop pending tag
+    // edits. The scrape is discarded - Re-grab is the explicit refresh - and
+    // "none" sends the popup to the session restore / makes the panel's live
+    // watcher a no-op. A different tab or url still replaces everything, so
+    // wipe-on-navigate (background/sessionState.ts) stays intact. This also
+    // covers failure stashes: a failed right-click on the page already being
+    // worked on must not degrade the session to an empty store + banner.
+    const stashIdentity = toGrabIdentity(stored.grab);
+    if (stashIdentity && (await isSameGrabContext(stashIdentity))) {
+      await removeStash(stored.grabbedAt);
       return "none";
     }
 

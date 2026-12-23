@@ -13,7 +13,7 @@ import { useContentInfo } from "../composables/useContentInfo";
 import { useGrabPost } from "../composables/useGrabPost";
 import { useUpload, type UploadAttempt } from "../composables/useUpload";
 import { useKeyboardShortcuts } from "../composables/useShortcuts";
-import { armPopupStatePersistence, restorePopupState } from "../composables/usePopupStatePersistence";
+import { armPopupStatePersistence, flushPopupState, restorePopupState } from "../composables/usePopupStatePersistence";
 import { pushTagWithImplications } from "../composables/tagImplications";
 import {
   clearStagedState,
@@ -332,12 +332,12 @@ onMounted(async () => {
     watchStashedGrabs();
   }
   if (pop.posts.length == 0) {
-    // Opening precedence: a context-menu grab stashed by the background wins
-    // (right-clicking a different element deliberately replaces everything);
-    // next the persisted state - restored only while this surface still sits
-    // on the grabbed tab with an unchanged url, so focus-loss closes lose
-    // nothing but navigations never show stale info; only then the
-    // active-tab auto-grab.
+    // Opening precedence: a context-menu grab for a DIFFERENT page wins
+    // (deliberate replacement); a same-page re-grab is treated as a reopen
+    // and dropped by pickupStashedGrab, so the persisted state - restored
+    // only while this surface still sits on the grabbed tab with an
+    // unchanged url - comes back with the user's pending edits; only then
+    // the active-tab auto-grab.
     const picked = await pickupStashedGrab();
     // The posts recheck covers a stash the live watcher picked up while this
     // pickup queued behind it: its posts are already in the store and win
@@ -365,6 +365,9 @@ const sidePanelAvailable = computed(
 
 async function openSidePanel() {
   try {
+    // The popup is about to become a hard teardown (window.close): flush
+    // the store first so the panel's restore sees the latest edits.
+    await flushPopupState();
     const sidePanel = (browser as any).sidePanel;
     if (typeof sidePanel?.open === "function") {
       const win = await browser.windows.getCurrent();

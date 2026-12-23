@@ -17,6 +17,9 @@ const testCtx = vi.hoisted(() => {
         set: vi.fn().mockResolvedValue(undefined),
         remove: vi.fn().mockResolvedValue(undefined),
       },
+      session: {
+        get: vi.fn().mockResolvedValue({}),
+      },
       onChanged: { addListener: vi.fn() },
     },
   };
@@ -72,6 +75,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   testCtx.browserStub.storage.local.get.mockResolvedValue({});
   testCtx.browserStub.storage.local.remove.mockResolvedValue(undefined);
+  testCtx.browserStub.storage.session.get.mockResolvedValue({});
   testCtx.browserStub.tabs.query.mockResolvedValue([]);
 });
 
@@ -416,5 +420,99 @@ describe("watchStashedGrabs (panel live pickup)", () => {
     expect(deps.fetchPostsInfo).toHaveBeenCalledTimes(2);
     expect(pop.posts).toHaveLength(1);
     expect(testCtx.browserStub.storage.local.remove).toHaveBeenCalledWith("contextGrabStash");
+  });
+});
+
+describe("same-context re-grab (reopen, not replace)", () => {
+  const identity = { windowId: 7, sourceTabs: [{ id: 9, url: "https://x.com/status/123" }] };
+
+  /** A persisted session whose grab identity the stash is compared against. */
+  const sessionState = (grab: unknown) => ({
+    version: 1,
+    grab,
+    selectedPostId: "post-1",
+    posts: [{ id: "post-1", tags: [{ names: ["added-tag"] }] }],
+  });
+
+  it("drops a same-context stash so the popup falls through to the session restore", async () => {
+    const { pop, pickupStashedGrab } = await makeComposable();
+    const stash = { grabbedAt: Date.now(), targetUrl: "", grab: identity, scrapeResults: stashedScrapeResults };
+    testCtx.browserStub.storage.local.get.mockResolvedValue({ contextGrabStash: stash });
+    testCtx.browserStub.storage.session.get.mockResolvedValue({
+      popupSessionState: sessionState(identity),
+    });
+
+    const picked = await pickupStashedGrab();
+
+    // The stash is consumed but NOT materialized: the caller's restore brings
+    // the session (with the user's tag edits) back instead.
+    expect(picked).toBe("none");
+    expect(testCtx.browserStub.storage.local.remove).toHaveBeenCalledWith("contextGrabStash");
+    expect(pop.posts).toHaveLength(0);
+  });
+
+  it("no-ops a same-context stash against the live panel session", async () => {
+    const { pop, pickupStashedGrab } = await makeComposable();
+    pop.posts.push({ id: "keep-me", name: "edited post", tags: [] } as any);
+    pop.grab = identity;
+    const stash = { grabbedAt: Date.now(), targetUrl: "", grab: identity, scrapeResults: stashedScrapeResults };
+    testCtx.browserStub.storage.local.get.mockResolvedValue({ contextGrabStash: stash });
+
+    const picked = await pickupStashedGrab();
+
+    expect(picked).toBe("none");
+    expect(pop.posts).toHaveLength(1);
+    expect(pop.posts[0].name).toBe("edited post");
+    expect(testCtx.browserStub.storage.local.remove).toHaveBeenCalledWith("contextGrabStash");
+  });
+
+  it("replaces everything when the stash targets another url (same tab)", async () => {
+    const { pop, pickupStashedGrab } = await makeComposable();
+    pop.posts.push({ id: "old", tags: [] } as any);
+    pop.grab = { windowId: 7, sourceTabs: [{ id: 9, url: "https://x.com/old" }] };
+    const stash = {
+      grabbedAt: Date.now(),
+      targetUrl: "",
+      grab: { windowId: 7, sourceTabs: [{ id: 9, url: "https://x.com/new" }] },
+      scrapeResults: stashedScrapeResults,
+    };
+    testCtx.browserStub.storage.local.get.mockResolvedValue({ contextGrabStash: stash });
+
+    const picked = await pickupStashedGrab();
+
+    expect(picked).toBe("picked");
+    expect(pop.posts).toHaveLength(1);
+    expect(pop.posts[0].name).toBe("[twitter] Post 1");
+  });
+
+  it("does not degrade the session when a same-context right-click found nothing", async () => {
+    const { pop, pickupStashedGrab } = await makeComposable();
+    pop.posts.push({ id: "keep-me", tags: [] } as any);
+    pop.grab = identity;
+    const stash = {
+      grabbedAt: Date.now(),
+      targetUrl: "",
+      grab: identity,
+      error: "No post found under the right-clicked element.",
+    };
+    testCtx.browserStub.storage.local.get.mockResolvedValue({ contextGrabStash: stash });
+
+    const picked = await pickupStashedGrab();
+
+    expect(picked).toBe("none");
+    expect(pop.contextGrabError).toBeUndefined();
+    expect(pop.posts).toHaveLength(1);
+    expect(testCtx.browserStub.storage.local.remove).toHaveBeenCalledWith("contextGrabStash");
+  });
+
+  it("still picks a stash when there is no session to reopen (first grab)", async () => {
+    const { pop, pickupStashedGrab } = await makeComposable();
+    const stash = { grabbedAt: Date.now(), targetUrl: "", grab: identity, scrapeResults: stashedScrapeResults };
+    testCtx.browserStub.storage.local.get.mockResolvedValue({ contextGrabStash: stash });
+
+    const picked = await pickupStashedGrab();
+
+    expect(picked).toBe("picked");
+    expect(pop.posts).toHaveLength(1);
   });
 });

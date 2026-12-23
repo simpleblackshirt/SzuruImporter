@@ -105,34 +105,48 @@ async function grabStillValid(grab: GrabIdentity): Promise<boolean> {
  * hard teardown with no unload events, so state must always be already
  * persisted, not persisted on close.
  */
+/**
+ * Immediate write path, shared by the debounced watcher and the teardown
+ * flushes (flushPopupState).
+ */
+async function persistNow() {
+  if (!armed || adopting) {
+    return;
+  }
+  const pop = usePopupStore();
+  const state = serializePopupState(pop);
+  const json = state === undefined ? undefined : JSON.stringify(state);
+  if (json === lastSerialized) {
+    return;
+  }
+  lastSerialized = json;
+  try {
+    if (state === undefined) {
+      await browser.storage.session.remove(POPUP_SESSION_STATE_KEY);
+    } else {
+      await browser.storage.session.set({ [POPUP_SESSION_STATE_KEY]: state });
+    }
+  } catch (ex) {
+    console.error("Persisting the popup state failed:", ex);
+  }
+}
+
+/**
+ * Debounce-bypassing write for teardown intents: a popup close is a hard
+ * teardown with no unload events, so pending debounced edits die with the
+ * page - the only safe moment is BEFORE it.
+ */
+export async function flushPopupState() {
+  await persistNow();
+}
+
 export function usePopupStatePersistence() {
   const pop = usePopupStore();
-
-  async function persistNow() {
-    if (!armed || adopting) {
-      return;
-    }
-    const state = serializePopupState(pop);
-    const json = state === undefined ? undefined : JSON.stringify(state);
-    if (json === lastSerialized) {
-      return;
-    }
-    lastSerialized = json;
-    try {
-      if (state === undefined) {
-        await browser.storage.session.remove(POPUP_SESSION_STATE_KEY);
-      } else {
-        await browser.storage.session.set({ [POPUP_SESSION_STATE_KEY]: state });
-      }
-    } catch (ex) {
-      console.error("Persisting the popup state failed:", ex);
-    }
-  }
 
   watchDebounced(
     () => [pop.posts, pop.selectedPostId, pop.contextGrabError, pop.grab],
     () => persistNow(),
-    { deep: true, debounce: 300, maxWait: 1000 },
+    { deep: true, debounce: 150, maxWait: 1000 },
   );
 
   function adoptState(incoming: unknown) {
@@ -178,4 +192,19 @@ export function usePopupStatePersistence() {
   // (App.vue) for the page's whole lifetime - the popup / panel closing IS
   // the teardown, and there is no component-scope unmount to hook.
   browser.storage.onChanged.addListener(onChanged);
+
+  // Teardown-intent flushes: blur fires before focus-loss teardown (outside
+  // click, Esc on Firefox); pagehide and visibilitychange cover the
+  // remaining destruction paths. Best-effort - persistNow swallows storage
+  // failures, and a redundant flush is a no-op (lastSerialized guard).
+  const flushOnTeardownIntent = () => {
+    flushPopupState().catch((ex) => console.error("Flushing the popup state failed:", ex));
+  };
+  window.addEventListener("blur", flushOnTeardownIntent);
+  window.addEventListener("pagehide", flushOnTeardownIntent);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      flushOnTeardownIntent();
+    }
+  });
 }
