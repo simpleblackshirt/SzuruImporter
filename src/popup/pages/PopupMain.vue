@@ -358,9 +358,12 @@ onMounted(async () => {
 // The same page runs in the side panel/sidebar, which (unlike the action
 // popup) survives focus loss natively. Per-session pop-out only: the toolbar
 // button, the shortcut and the context menu keep opening the popup on both
-// engines. Hidden where the platform has no panel API (Android).
+// engines. Hidden where the platform has no panel API (Android) - and on the
+// panel surface itself, where popping out is already the current mode.
 const sidePanelAvailable = computed(
-  () => typeof (browser as any).sidePanel?.open === "function" || typeof browser.sidebarAction !== "undefined",
+  () =>
+    !isPanelSurface &&
+    (typeof (browser as any).sidePanel?.open === "function" || typeof browser.sidebarAction !== "undefined"),
 );
 
 async function openSidePanel() {
