@@ -45,7 +45,9 @@ export async function getManifest() {
     options_ui: {
       page: "./dist/options/index.html",
       open_in_tab: true,
-      chrome_style: false,
+      // Deliberately NO chrome_style: Chromium MV3 rejects the key's mere
+      // presence ("cannot be used with manifest version 3") and refuses to
+      // load the whole extension; Firefox ignores it anyway.
     },
     // The @types union predates the MDN-endorsed dual {scripts, service_worker} form.
     background: {
