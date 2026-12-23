@@ -111,7 +111,7 @@ beforeEach(() => {
 });
 
 describe("restorePopupState", () => {
-  it("restores posts, selection, grab and banner when the active tab matches", async () => {
+  it("restores posts, selection, grab and search state when the active tab matches", async () => {
     const { restorePopupState } = await freshModule();
     setActivePinia(createPinia());
     const pop = usePopupStore();
@@ -199,7 +199,6 @@ describe("restorePopupState", () => {
     testCtx.browserStub.storage.session.get.mockRejectedValueOnce(new Error("session storage broken"));
 
     expect(await restorePopupState()).toBe(false);
-    expect(usePopupStore().contextGrabError).toContain("Reading the persisted grab session failed");
   });
 
   it("stays silent when nothing is stored (the normal first open)", async () => {
@@ -210,7 +209,7 @@ describe("restorePopupState", () => {
     expect(usePopupStore().contextGrabError).toBeUndefined();
   });
 
-  it("surfaces the staleness reason on the banner when the source tab navigated", async () => {
+  it("refuses silently when the source tab navigated (no error banner)", async () => {
     const { restorePopupState } = await freshModule();
     setActivePinia(createPinia());
     const pop = usePopupStore();
@@ -218,11 +217,10 @@ describe("restorePopupState", () => {
     testCtx.browserStub.tabs.query.mockResolvedValue([{ id: 5, windowId: 3, url: "https://x.com/other" }]);
 
     expect(await restorePopupState()).toBe(false);
-    expect(pop.contextGrabError).toContain("went stale");
-    expect(pop.contextGrabError).toContain("navigated to another url");
+    expect(pop.contextGrabError).toBeUndefined();
   });
 
-  it("surfaces the staleness reason when the active tab is not a source tab", async () => {
+  it("refuses silently when the active tab is not a source tab (no error banner)", async () => {
     const { restorePopupState } = await freshModule();
     setActivePinia(createPinia());
     const pop = usePopupStore();
@@ -230,17 +228,17 @@ describe("restorePopupState", () => {
     testCtx.browserStub.tabs.query.mockResolvedValue([{ id: 99, windowId: 3, url: "https://x.com/1" }]);
 
     expect(await restorePopupState()).toBe(false);
-    expect(pop.contextGrabError).toContain("not one of the grabbed tabs");
+    expect(pop.contextGrabError).toBeUndefined();
   });
 
-  it("surfaces a banner when the stored identity is unusable", async () => {
+  it("refuses silently when the stored identity is unusable (no error banner)", async () => {
     const { restorePopupState } = await freshModule();
     setActivePinia(createPinia());
     const pop = usePopupStore();
     testCtx.browserStub.sessionData.set(POPUP_SESSION_STATE_KEY, makeStoredState({ grab: undefined }));
 
     expect(await restorePopupState()).toBe(false);
-    expect(pop.contextGrabError).toContain("unusable");
+    expect(pop.contextGrabError).toBeUndefined();
   });
 });
 

@@ -54,7 +54,6 @@ export async function restorePopupState(): Promise<boolean> {
     stored = (await browser.storage.session.get(POPUP_SESSION_STATE_KEY))[POPUP_SESSION_STATE_KEY];
   } catch (ex) {
     console.error("Reading the persisted popup state failed:", ex);
-    pop.contextGrabError = "Reading the persisted grab session failed - re-grabbing.";
     return false;
   }
 
@@ -67,15 +66,12 @@ export async function restorePopupState(): Promise<boolean> {
   // decide a restore.
   const grab = toGrabIdentity(stored.grab);
   if (!grab) {
-    pop.contextGrabError = "The persisted grab session is unusable - re-grabbing.";
     return false;
   }
   const invalidReason = await grabInvalidReason(grab);
   if (invalidReason) {
-    // Staleness is a designed wipe (see GrabIdentity), but silently
-    // replacing the session looks exactly like lost edits - say what
-    // happened instead.
-    pop.contextGrabError = `The grab session went stale (${invalidReason}) - re-grabbing.`;
+    // Staleness is a designed wipe (see GrabIdentity): the info silently
+    // doesn't restore and the active-tab auto-grab takes over.
     return false;
   }
 
