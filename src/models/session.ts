@@ -29,6 +29,13 @@ export interface GrabIdentity {
  * the store - the multi-surface echo suppression compares serialized
  * strings, and a field regenerated per serialize would turn every adoption
  * into another write (endless popup <-> panel ping-pong).
+ *
+ * `writerId` is NOT part of the store snapshot: persistNow stamps it onto
+ * the written value (a random id per surface page), and the echo suppression
+ * uses it to recognize the surface's own writes. It must be a plain string -
+ * Chromium's storage.session onChanged delivery mangles nested arrays into
+ * objects, so any array-bearing content is untrustworthy there (see
+ * usePopupStatePersistence).
  */
 export interface PersistedPopupState {
   version: 1;
@@ -36,6 +43,7 @@ export interface PersistedPopupState {
   selectedPostId?: string;
   contextGrabError?: string;
   posts: unknown[];
+  writerId?: string;
 }
 
 /** storage.session key shared by the popup surfaces and the background. */
@@ -52,12 +60,22 @@ export function isPersistedPopupState(value: unknown): value is PersistedPopupSt
  * Normalizes a GrabIdentity out of untrusted stored data: everything else
  * (posts, banners) has its own guards, but the identity drives the
  * restore/no-restore decision, so it must be structurally trustworthy.
+ * Tolerates Chromium's storage.session onChanged deliveries, which mangle
+ * nested arrays into index-keyed objects ({0: {...}}).
  */
 export function toGrabIdentity(value: unknown): GrabIdentity | undefined {
   if (typeof value != "object" || value == null) return undefined;
-  const tabs = (value as GrabIdentity).sourceTabs;
-  if (!Array.isArray(tabs)) return undefined;
-  const sourceTabs = tabs
+  const rawTabs = (value as GrabIdentity).sourceTabs;
+  // Heal array-mangled deliveries: {"0": tab, "1": tab} -> [tab, tab].
+  const tabs = Array.isArray(rawTabs)
+    ? rawTabs
+    : rawTabs && typeof rawTabs == "object"
+      ? Object.keys(rawTabs)
+          .map((key) => Number(key))
+          .sort((a, b) => a - b)
+          .map((index) => (rawTabs as Record<number, unknown>)[index])
+      : [];
+  const sourceTabs = (Array.isArray(tabs) ? tabs : [])
     .filter((tab) => typeof tab?.id == "number")
     .map((tab) => ({
       id: tab.id,

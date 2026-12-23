@@ -1,6 +1,6 @@
 import { watch } from "vue";
 import { POPUP_SESSION_STATE_KEY, isPersistedPopupState, toGrabIdentity } from "~/models";
-import type { GrabIdentity } from "~/models";
+import type { GrabIdentity, PersistedPopupState } from "~/models";
 import { usePopupStore } from "~/stores";
 import { revivePopupState, serializePopupState } from "./popupStateSnapshot";
 
@@ -28,6 +28,14 @@ let lastSerialized: string | undefined;
 /** True while applying an incoming remote state, so the deep watcher it
  * triggers does not turn the adoption into a write. */
 let adopting = false;
+/**
+ * Identifies THIS surface page's writes in storage.session. Chromium's
+ * storage.session onChanged delivery mangles nested arrays into objects, so
+ * the delivered value of our own write never string-matches what we wrote -
+ * the writer id (a plain string, which survives the mangling) is the only
+ * reliable own-echo signal.
+ */
+const writerId = crypto.randomUUID();
 
 export function armPopupStatePersistence() {
   armed = true;
@@ -136,7 +144,10 @@ async function persistNow() {
     if (state === undefined) {
       await browser.storage.session.remove(POPUP_SESSION_STATE_KEY);
     } else {
-      await browser.storage.session.set({ [POPUP_SESSION_STATE_KEY]: state });
+      // The writer id rides on the written value (it is not part of the
+      // store snapshot): onChanged deliveries must recognize our own
+      // writes, because Chromium mangles their array shapes in delivery.
+      await browser.storage.session.set({ [POPUP_SESSION_STATE_KEY]: { ...state, writerId } });
     }
   } catch (ex) {
     console.error("Persisting the popup state failed:", ex);
@@ -187,26 +198,75 @@ export function usePopupStatePersistence() {
         pop.contextGrabError = undefined;
         pop.grab = undefined;
       }
-      lastSerialized = incoming === undefined || incoming === null ? undefined : JSON.stringify(incoming);
+      lastSerialized =
+        incoming === undefined || incoming === null
+          ? undefined
+          : JSON.stringify({ ...(incoming as PersistedPopupState), writerId: undefined });
     } finally {
       adopting = false;
     }
   }
 
-  const onChanged = (changes: Record<string, { newValue?: unknown }>, area: string) => {
+  /**
+   * Session change handling. Chromium's storage.session onChanged delivery
+   * mangles nested arrays inside the value into index-keyed objects, so the
+   * delivered `newValue` can NEVER be trusted or adopted directly:
+   * - A delivered value with OUR writerId is our own write echoing back -
+   *   ignored unconditionally (its mangled shape would wipe grab/posts on
+   *   adoption).
+   * - Any other value is a genuine write from the other surface or the
+   *   background: the delivered shape is discarded and the key is re-read
+   *   via get(), whose delivery keeps arrays intact. A re-read matching what
+   *   this surface already holds is skipped (our own write, or an already
+   *   adopted state) - without this the two surfaces would ping-pong.
+   * - A removal (no newValue) is a genuine invalidation (background
+   *   sessionState.ts): adopt the clear.
+   */
+  const onChanged = async (changes: Record<string, { newValue?: unknown }>, area: string) => {
     if (area !== "session" || !(POPUP_SESSION_STATE_KEY in changes)) {
       return;
     }
     const incoming = changes[POPUP_SESSION_STATE_KEY].newValue;
-    const incomingJson = incoming === undefined || incoming === null ? undefined : JSON.stringify(incoming);
-    // Data states are skipped when they are our own echo; CLEARS are always
-    // adopted (splicing an already-empty store is a no-op, and the initial
-    // lastSerialized === undefined must not swallow a background navigation
-    // invalidation that lands before this surface's first write).
-    if (incomingJson !== undefined && incomingJson === lastSerialized) {
+    if (incoming !== undefined && incoming !== null && (incoming as { writerId?: unknown }).writerId === writerId) {
       return;
     }
-    adoptState(incoming);
+    let clean: unknown;
+    try {
+      clean = (await browser.storage.session.get(POPUP_SESSION_STATE_KEY))[POPUP_SESSION_STATE_KEY];
+    } catch (ex) {
+      console.error("Reading the persisted popup state failed:", ex);
+      return;
+    }
+    if (clean === undefined || clean === null) {
+      if (incoming !== undefined && incoming !== null) {
+        // The removal raced a re-write (our own write landed between the
+        // event and the re-read): the re-read is authoritative.
+        return;
+      }
+      adopting = true;
+      try {
+        adoptState(undefined);
+      } finally {
+        adopting = false;
+      }
+      return;
+    }
+    if (isPersistedPopupState(clean)) {
+      // Semantic skip: the re-read (writerId-stripped) matching what this
+      // surface already serializes means it is our own write, or an already
+      // adopted state - adopting would be a no-op that still triggers a
+      // writer pass, and the two surfaces would ping-pong.
+      const { writerId: _ignored, ...cleanState } = clean;
+      if (JSON.stringify(serializePopupState(pop)) === JSON.stringify(cleanState)) {
+        return;
+      }
+    }
+    adopting = true;
+    try {
+      adoptState(clean);
+    } finally {
+      adopting = false;
+    }
   };
 
   // No listener cleanup: this composable runs once per extension page

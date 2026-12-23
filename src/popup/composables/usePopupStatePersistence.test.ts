@@ -352,6 +352,8 @@ describe("usePopupStatePersistence writer", () => {
 });
 
 describe("usePopupStatePersistence multi-surface sync", () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
   it("adopts another surface's write into the local store", async () => {
     const { usePopupStatePersistence } = await freshModule();
     setActivePinia(createPinia());
@@ -359,7 +361,10 @@ describe("usePopupStatePersistence multi-surface sync", () => {
     usePopupStatePersistence();
     expect(testCtx.browserStub.storage.onChanged.addListener).toHaveBeenCalledTimes(1);
 
-    testCtx.browserStub.emitSessionChange(POPUP_SESSION_STATE_KEY, makeStoredState({ selectedPostId: "post-1" }));
+    const stored = makeStoredState({ selectedPostId: "post-1" });
+    testCtx.browserStub.sessionData.set(POPUP_SESSION_STATE_KEY, stored);
+    testCtx.browserStub.emitSessionChange(POPUP_SESSION_STATE_KEY, { ...stored, writerId: "other-surface" });
+    await settle();
 
     expect(pop.posts).toHaveLength(1);
     expect(pop.posts[0].name).toBe("[twitter] Post 1");
@@ -373,6 +378,7 @@ describe("usePopupStatePersistence multi-surface sync", () => {
     usePopupStatePersistence();
 
     for (const fn of [...testCtx.browserStub.sessionListeners]) fn({ someKey: { newValue: 1 } }, "local");
+    await settle();
 
     expect(pop.posts).toHaveLength(0);
   });
@@ -385,6 +391,7 @@ describe("usePopupStatePersistence multi-surface sync", () => {
     usePopupStatePersistence();
 
     testCtx.browserStub.emitSessionChange(POPUP_SESSION_STATE_KEY, undefined);
+    await settle();
 
     expect(pop.posts).toHaveLength(0);
     expect(pop.selectedPostId).toBeUndefined();
@@ -408,12 +415,76 @@ describe("usePopupStatePersistence multi-surface sync", () => {
       const written = testCtx.browserStub.sessionData.get(POPUP_SESSION_STATE_KEY);
       const postsBefore = pop.posts.slice();
       testCtx.browserStub.emitSessionChange(POPUP_SESSION_STATE_KEY, written);
+      // settle() would hang under fake timers - flush with the timer queue.
+      await vi.advanceTimersByTimeAsync(0);
 
       // The store references must be untouched (no splice from adoption).
       expect(pop.posts[0]).toBe(postsBefore[0]);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("ignores its own echo even when the delivery carries mangled arrays", async () => {
+    // Chromium's storage.session onChanged delivery turns nested arrays into
+    // index-keyed objects. Adopting such a delivery would null the grab
+    // (toGrabIdentity rejects non-array sourceTabs) and corrupt posts - the
+    // writer id is the only reliable own-echo signal.
+    const { armPopupStatePersistence, usePopupStatePersistence } = await freshModule();
+    setActivePinia(createPinia());
+    const pop = usePopupStore();
+    pop.grab = { windowId: 3, sourceTabs: [{ id: 5, url: "https://x.com/1" }] };
+    pop.posts.push(makeStoredState().posts[0] as any);
+    usePopupStatePersistence();
+    armPopupStatePersistence();
+
+    pop.posts[0].tags.push({ names: ["probe-tag"] } as any);
+    await settle();
+    // Our own (writerId-tagged) write, with Chromium's mangled delivery:
+    const written = testCtx.browserStub.sessionData.get(POPUP_SESSION_STATE_KEY) as any;
+    const mangled = {
+      ...written,
+      grab: {
+        windowId: written.grab.windowId,
+        sourceTabs: Object.fromEntries(written.grab.sourceTabs.map((tab: any, i: number) => [String(i), tab])),
+      },
+    };
+    const grabBefore = pop.grab;
+    const postsBefore = pop.posts.slice();
+    testCtx.browserStub.emitSessionChange(POPUP_SESSION_STATE_KEY, mangled);
+    await settle();
+
+    expect(pop.grab).toBe(grabBefore);
+    expect(pop.posts[0]).toBe(postsBefore[0]);
+    expect(pop.posts[0].tags.some((tag) => tag.names[0] == "probe-tag")).toBe(true);
+  });
+
+  it("adopts a genuine remote write whose delivered shape is mangled (re-reads the key)", async () => {
+    const { usePopupStatePersistence } = await freshModule();
+    setActivePinia(createPinia());
+    const pop = usePopupStore();
+    usePopupStatePersistence();
+
+    // The stored truth is clean (get() deliveries keep arrays intact); the
+    // onChanged delivery of the same write is mangled. The handler must
+    // discard the delivery and adopt the re-read.
+    const stored = makeStoredState({ selectedPostId: "post-1" });
+    stored.grab = { windowId: 3, sourceTabs: [{ id: 5, url: "https://x.com/1" }] };
+    testCtx.browserStub.sessionData.set(POPUP_SESSION_STATE_KEY, stored);
+    const mangledDelivery = {
+      ...stored,
+      grab: {
+        windowId: 3,
+        sourceTabs: Object.fromEntries(stored.grab.sourceTabs.map((tab: any, i: number) => [String(i), tab])),
+      },
+      writerId: "other-surface",
+    };
+    testCtx.browserStub.emitSessionChange(POPUP_SESSION_STATE_KEY, mangledDelivery);
+    await settle();
+
+    expect(pop.posts).toHaveLength(1);
+    expect(pop.grab).toEqual({ windowId: 3, sourceTabs: [{ id: 5, url: "https://x.com/1" }] });
+    expect(pop.selectedPostId).toBe("post-1");
   });
 });
 
