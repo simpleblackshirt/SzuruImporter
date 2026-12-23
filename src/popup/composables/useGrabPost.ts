@@ -16,6 +16,8 @@ import { materializeScrapeResults } from "./materialize";
 
 export { FALLBACK_UPLOAD_AS_URL_NAME } from "./materialize";
 
+import { armPopupStatePersistence } from "./usePopupStatePersistence";
+
 /**
  * storage.local key + value contract shared with the background (contextMenu.ts):
  * success: { grabbedAt, targetUrl, scrapeResults: <plain JSON ScrapeResults> },
@@ -161,8 +163,10 @@ export function useGrabPost(deps: GrabPostDeps) {
 
     pop.posts.splice(0);
     pop.posts.push(...materializeScrapeResults(scrapeResults));
-
+    // Same early arming as the stash pickup: the pipeline below is network
+    // work and the user can edit while it runs - those edits must persist.
     if (pop.posts.length > 0) {
+      armPopupStatePersistence();
       await populatePosts();
     }
   }
@@ -258,6 +262,11 @@ export function useGrabPost(deps: GrabPostDeps) {
       const posts = materializeScrapeResults(scrapeResults);
       pop.posts.splice(0);
       pop.posts.push(...posts);
+      // Arm the persistence writer NOW, before the population pipeline's
+      // network awaits: the posts are already visible and the user can start
+      // editing immediately - edits made while the pipeline runs must land
+      // in the session, not die with an unarmed writer.
+      armPopupStatePersistence();
     } catch (ex) {
       console.error("Materializing the stashed grab failed:", ex);
       await removeStash(stored.grabbedAt);

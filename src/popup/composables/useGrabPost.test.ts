@@ -19,6 +19,8 @@ const testCtx = vi.hoisted(() => {
       },
       session: {
         get: vi.fn().mockResolvedValue({}),
+        set: vi.fn().mockResolvedValue(undefined),
+        remove: vi.fn().mockResolvedValue(undefined),
       },
       onChanged: { addListener: vi.fn() },
     },
@@ -30,7 +32,9 @@ const testCtx = vi.hoisted(() => {
 // which throws outside of a real extension environment.
 vi.mock("webextension-polyfill", () => testCtx.browserStub);
 
+import { POPUP_SESSION_STATE_KEY } from "~/models";
 import { cfg, usePopupStore } from "~/stores";
+import { flushPopupState } from "./usePopupStatePersistence";
 import { useGrabPost } from "./useGrabPost";
 
 // The serialized ScrapeResults shape as it arrives from the content script /
@@ -420,6 +424,33 @@ describe("watchStashedGrabs (panel live pickup)", () => {
     expect(deps.fetchPostsInfo).toHaveBeenCalledTimes(2);
     expect(pop.posts).toHaveLength(1);
     expect(testCtx.browserStub.storage.local.remove).toHaveBeenCalledWith("contextGrabStash");
+  });
+
+  it("persists edits made while the grab pipeline is still running (early arming)", async () => {
+    const { pop, pickupStashedGrab, deps } = await makeComposable();
+    cfg.value.fetchPostInfo = true;
+    const stash = { grabbedAt: Date.now(), targetUrl: "", scrapeResults: stashedScrapeResults };
+    testCtx.browserStub.storage.local.get.mockResolvedValue({ contextGrabStash: stash });
+    let releasePipeline!: () => void;
+    const pipelineGate = new Promise<void>((resolve) => (releasePipeline = resolve));
+    deps.fetchPostsInfo.mockImplementation(async () => {
+      await pipelineGate;
+    });
+
+    // Posts are visible while the pipeline is parked on the gate - the user
+    // can edit right now, and this is exactly when edits used to be lost to
+    // the unarmed writer.
+    const pending = pickupStashedGrab();
+    await settle();
+    pop.posts[0].tags.push({ names: ["added-tag"] } as any);
+
+    // The unfocus flush must carry the mid-pipeline edit into the session.
+    await flushPopupState();
+    const written = testCtx.browserStub.storage.session.set.mock.calls.at(-1)![0] as Record<string, any>;
+    expect(written[POPUP_SESSION_STATE_KEY].posts[0].tags).toEqual([{ names: ["added-tag"] }]);
+
+    releasePipeline();
+    await pending;
   });
 });
 

@@ -349,8 +349,11 @@ onMounted(async () => {
       }
     }
   }
-  // Only now may the persistence writer run: earlier writes would serialize
-  // the still-empty store and clobber the state we just tried to restore.
+  // Arming for the restore / auto-grab-only paths: the stash pickup and the
+  // tab grab arm the writer themselves, BEFORE their pipelines, so edits
+  // made while those run persist. Nothing is written by this chain itself:
+  // the store is either still empty or holds the just-restored state, whose
+  // write-back is suppressed via lastSerialized.
   armPopupStatePersistence();
 });
 

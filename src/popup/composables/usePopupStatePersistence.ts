@@ -46,9 +46,11 @@ export async function restorePopupState(): Promise<boolean> {
     stored = (await browser.storage.session.get(POPUP_SESSION_STATE_KEY))[POPUP_SESSION_STATE_KEY];
   } catch (ex) {
     console.error("Reading the persisted popup state failed:", ex);
+    pop.contextGrabError = "Reading the persisted grab session failed - re-grabbing.";
     return false;
   }
 
+  // Nothing stored is the normal first-open case: stay silent.
   if (!isPersistedPopupState(stored) || stored.posts.length == 0) {
     return false;
   }
@@ -56,7 +58,16 @@ export async function restorePopupState(): Promise<boolean> {
   // The identity is validated structurally first: a malformed grab can never
   // decide a restore.
   const grab = toGrabIdentity(stored.grab);
-  if (!grab || !(await grabStillValid(grab))) {
+  if (!grab) {
+    pop.contextGrabError = "The persisted grab session is unusable - re-grabbing.";
+    return false;
+  }
+  const invalidReason = await grabInvalidReason(grab);
+  if (invalidReason) {
+    // Staleness is a designed wipe (see GrabIdentity), but silently
+    // replacing the session looks exactly like lost edits - say what
+    // happened instead.
+    pop.contextGrabError = `The grab session went stale (${invalidReason}) - re-grabbing.`;
     return false;
   }
 
@@ -75,27 +86,28 @@ export async function restorePopupState(): Promise<boolean> {
 
 /**
  * Restore guard: the opening surface must sit on one of the grabbed source
- * tabs, in the same window, on the same url. Url checks are skipped when
- * either side is unknown (permission edge) - the background navigation
- * listener stays the authoritative invalidator.
+ * tabs, in the same window, on the same url. Returns the reason the
+ * persisted state is stale, or undefined when it is still valid. Url checks
+ * are skipped when either side is unknown (permission edge) - the background
+ * navigation listener stays the authoritative invalidator.
  */
-async function grabStillValid(grab: GrabIdentity): Promise<boolean> {
+async function grabInvalidReason(grab: GrabIdentity): Promise<string | undefined> {
   const tabs = await browser.tabs.query({ active: true, currentWindow: true });
   const active = tabs[0];
   if (!active?.id) {
-    return false;
+    return "no active tab";
   }
   const source = grab.sourceTabs.find((x) => x.id == active.id);
   if (!source) {
-    return false;
+    return "this tab is not one of the grabbed tabs";
   }
   if (grab.windowId !== undefined && active.windowId !== undefined && grab.windowId != active.windowId) {
-    return false;
+    return "the grabbed tab moved to another window";
   }
   if (source.url !== undefined && active.url !== undefined && active.url !== source.url) {
-    return false;
+    return "the source tab navigated to another url";
   }
-  return true;
+  return undefined;
 }
 
 /**

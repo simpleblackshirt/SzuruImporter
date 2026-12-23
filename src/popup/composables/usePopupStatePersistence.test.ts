@@ -199,6 +199,48 @@ describe("restorePopupState", () => {
     testCtx.browserStub.storage.session.get.mockRejectedValueOnce(new Error("session storage broken"));
 
     expect(await restorePopupState()).toBe(false);
+    expect(usePopupStore().contextGrabError).toContain("Reading the persisted grab session failed");
+  });
+
+  it("stays silent when nothing is stored (the normal first open)", async () => {
+    const { restorePopupState } = await freshModule();
+    setActivePinia(createPinia());
+
+    expect(await restorePopupState()).toBe(false);
+    expect(usePopupStore().contextGrabError).toBeUndefined();
+  });
+
+  it("surfaces the staleness reason on the banner when the source tab navigated", async () => {
+    const { restorePopupState } = await freshModule();
+    setActivePinia(createPinia());
+    const pop = usePopupStore();
+    testCtx.browserStub.sessionData.set(POPUP_SESSION_STATE_KEY, makeStoredState());
+    testCtx.browserStub.tabs.query.mockResolvedValue([{ id: 5, windowId: 3, url: "https://x.com/other" }]);
+
+    expect(await restorePopupState()).toBe(false);
+    expect(pop.contextGrabError).toContain("went stale");
+    expect(pop.contextGrabError).toContain("navigated to another url");
+  });
+
+  it("surfaces the staleness reason when the active tab is not a source tab", async () => {
+    const { restorePopupState } = await freshModule();
+    setActivePinia(createPinia());
+    const pop = usePopupStore();
+    testCtx.browserStub.sessionData.set(POPUP_SESSION_STATE_KEY, makeStoredState());
+    testCtx.browserStub.tabs.query.mockResolvedValue([{ id: 99, windowId: 3, url: "https://x.com/1" }]);
+
+    expect(await restorePopupState()).toBe(false);
+    expect(pop.contextGrabError).toContain("not one of the grabbed tabs");
+  });
+
+  it("surfaces a banner when the stored identity is unusable", async () => {
+    const { restorePopupState } = await freshModule();
+    setActivePinia(createPinia());
+    const pop = usePopupStore();
+    testCtx.browserStub.sessionData.set(POPUP_SESSION_STATE_KEY, makeStoredState({ grab: undefined }));
+
+    expect(await restorePopupState()).toBe(false);
+    expect(pop.contextGrabError).toContain("unusable");
   });
 });
 
@@ -259,6 +301,33 @@ describe("usePopupStatePersistence writer", () => {
     expect(testCtx.browserStub.storage.session.set).toHaveBeenCalledTimes(1);
     const written = testCtx.browserStub.storage.session.set.mock.calls[0][0] as Record<string, any>;
     expect(written[POPUP_SESSION_STATE_KEY].posts).toHaveLength(1);
+  });
+
+  it("persists NESTED mutations (the user's tag adds) - deep watch on the store", async () => {
+    const mod = await freshModule();
+    setActivePinia(createPinia());
+    const pop = usePopupStore();
+    mod.usePopupStatePersistence();
+    mod.armPopupStatePersistence();
+
+    // Posts in, persisted (first write).
+    const post = makeStoredState().posts[0] as any;
+    post.tags = [];
+    pop.posts.push(post);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(testCtx.browserStub.storage.session.set).toHaveBeenCalledTimes(1);
+
+    // The user's edit: a tag pushed into a post's tags array - a nested
+    // mutation on a class instance inside the store. If the deep watch
+    // misses this, the session silently stays tag-less (the reported bug).
+    pop.posts[0].tags.push({ names: ["added-tag"] });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(testCtx.browserStub.storage.session.set).toHaveBeenCalledTimes(2);
+    const written = testCtx.browserStub.storage.session.set.mock.calls[1][0] as Record<string, any>;
+    expect(written[POPUP_SESSION_STATE_KEY].posts[0].tags).toEqual([{ names: ["added-tag"] }]);
   });
 
   it("clears the key when the store empties", async () => {
