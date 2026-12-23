@@ -139,19 +139,25 @@ async function persistNow() {
   if (json === lastSerialized) {
     return;
   }
-  lastSerialized = json;
-  try {
-    if (state === undefined) {
-      await browser.storage.session.remove(POPUP_SESSION_STATE_KEY);
-    } else {
-      // The writer id rides on the written value (it is not part of the
-      // store snapshot): onChanged deliveries must recognize our own
-      // writes, because Chromium mangles their array shapes in delivery.
-      await browser.storage.session.set({ [POPUP_SESSION_STATE_KEY]: { ...state, writerId } });
+    lastSerialized = json;
+    try {
+      if (state === undefined) {
+        await browser.storage.session.remove(POPUP_SESSION_STATE_KEY);
+      } else {
+        // The writer id rides on the written value (it is not part of the
+        // store snapshot): onChanged deliveries must recognize our own
+        // writes, because Chromium mangles their array shapes in delivery.
+        // The JSON round trip is load-bearing on Firefox: storage.session
+        // structured-clones the value, and the state still carries Vue
+        // reactive proxies (grab: pop.grab reads back a proxy through the
+        // pinia store) - Firefox throws DataCloneError on them and the
+        // write would silently fail on EVERY save.
+        const plain = JSON.parse(JSON.stringify({ ...state, writerId }));
+        await browser.storage.session.set({ [POPUP_SESSION_STATE_KEY]: plain });
+      }
+    } catch (ex) {
+      console.error("Persisting the popup state failed:", ex);
     }
-  } catch (ex) {
-    console.error("Persisting the popup state failed:", ex);
-  }
 }
 
 /**
