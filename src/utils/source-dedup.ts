@@ -59,6 +59,9 @@ export function urlsReferToSamePost(urlA: string, urlB: string): boolean {
  * The dedup check always runs, only appending is governed by addPageUrlToSource.
  */
 export function appendPageUrlToSource(source: string, pageUrl: string, addPageUrlToSource?: boolean): string {
+  // Engine-emitted posts always carry a source, but hand-shaped or foreign
+  // data can omit it - treat a missing source as empty instead of throwing.
+  source ??= "";
   if (source.split("\n").some((line) => urlsReferToSamePost(line, pageUrl))) return source;
 
   if (addPageUrlToSource || source == "") {

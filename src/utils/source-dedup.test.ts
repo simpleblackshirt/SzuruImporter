@@ -18,6 +18,13 @@ describe("appendPageUrlToSource", () => {
     expect(appendPageUrlToSource("", pageUrl, false)).toBe(pageUrl);
   });
 
+  it("tolerates a missing source (undefined/null) like an empty one", () => {
+    expect(appendPageUrlToSource(undefined as unknown as string, pageUrl, true)).toBe(pageUrl);
+    expect(appendPageUrlToSource(undefined as unknown as string, pageUrl, false)).toBe(pageUrl);
+    expect(appendPageUrlToSource(null as unknown as string, pageUrl, true)).toBe(pageUrl);
+    expect(appendPageUrlToSource(null as unknown as string, pageUrl, false)).toBe(pageUrl);
+  });
+
   it("should append the page url to an empty source when addPageUrlToSource is absent", () => {
     expect(appendPageUrlToSource("", pageUrl)).toBe(pageUrl);
   });
