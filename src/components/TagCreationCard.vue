@@ -27,7 +27,7 @@ const props = defineProps({
    */
   stagedTags: { type: Array as PropType<StagedTagInfo[]>, default: () => [] },
 });
-const emit = defineEmits(["confirm", "skip"]);
+const emit = defineEmits(["confirm", "skip", "cancel"]);
 
 // Instance categories with the true default category name (instances can
 // rename it), falling back to the user-curated list.
@@ -179,6 +179,13 @@ function skip() {
   emit("skip");
 }
 
+// Visible dismissal path (Escape can't be intercepted - Firefox closes the
+// popup before the page ever sees the key): drops the tag entirely, like
+// Backspace on an empty tag input, but for ANY card, not just the newest.
+function cancel() {
+  emit("cancel");
+}
+
 // Lets a parent confirm this card programmatically - a second Enter press
 // (empty tag input) acts as "press the button" without focusing it.
 defineExpose({ confirm });
@@ -188,6 +195,7 @@ defineExpose({ confirm });
   <div class="tag-creation-card">
     <div class="card-title">
       <span>New tag: <strong v-html="tagName"></strong></span>
+      <a class="card-close" title="Don't add this tag" @click="cancel">x</a>
     </div>
 
     <span class="card-label">Category</span>
@@ -253,6 +261,13 @@ defineExpose({ confirm });
   display: flex;
   justify-content: space-between;
   align-items: center;
+}
+
+.card-close {
+  color: var(--secondary-text);
+  text-decoration: none;
+  cursor: pointer;
+  padding: 0 4px;
 }
 
 .card-label {

@@ -496,6 +496,7 @@ useKeyboardShortcuts(
             :staged-tags="stagedTagInfos"
             @confirm="(choice) => confirmStagedTag(tag, choice)"
             @skip="skipStagedTag(tag)"
+            @cancel="dismissPendingTag(tag)"
           />
         </div>
 
