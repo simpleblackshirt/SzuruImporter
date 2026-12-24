@@ -2,9 +2,9 @@ import {
   ScrapeResult,
   ScrapeResults,
   ScrapedPost,
+  biliContentMediaPath,
   getOriginalImageUrlFromUrl,
-  hdslbContentMediaPath,
-  upgradeHdslbImageUrl,
+  upgradeBiliImageUrl,
   upgradeSinaImageUrl,
   upgradeToOriginalQuality,
 } from "neo-scraper";
@@ -90,12 +90,16 @@ function blueskyRewrite(url: URL, pageUrl: string): ScrapedPost | undefined {
 }
 
 function bilibiliRewrite(url: URL, pageUrl: string): ScrapedPost | undefined {
-  if (!hostMatches(url.hostname, "hdslb.com") || !hdslbContentMediaPath.test(url.pathname)) {
+  // Both bilibili media CDNs - older dynamics host on album.biliimg.com.
+  if (
+    (!hostMatches(url.hostname, "hdslb.com") && !hostMatches(url.hostname, "biliimg.com")) ||
+    !biliContentMediaPath.test(url.pathname)
+  ) {
     return undefined;
   }
   const post = new ScrapedPost();
-  post.contentUrl = upgradeHdslbImageUrl(url.href);
-  // hdslb 403s requests carrying a foreign Referer, same as element grabs.
+  post.contentUrl = upgradeBiliImageUrl(url.href);
+  // hdslb/biliimg 403 requests carrying a foreign Referer, same as element grabs.
   post.uploadMode = "content";
   post.pageUrl = pageUrlForSite(pageUrl, "bilibili");
   return post;

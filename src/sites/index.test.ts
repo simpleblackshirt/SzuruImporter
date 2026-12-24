@@ -68,10 +68,10 @@ describe("site registry", () => {
     expect(downloadFallbackForUrl("https://cdn.example.com/large/pic.jpg")).toBeUndefined();
   });
 
-  it("should expose the hdslb, pximg and sinaimg referer rules in registry order", () => {
+  it("should expose the bilibili, pximg and sinaimg referer rules in registry order", () => {
     expect(refererRules).toEqual([bilibili.refererRule, pixiv.refererRule, weibo.refererRule]);
     expect(refererRules.map((x) => x.urlFilter)).toEqual([
-      ["*://*.hdslb.com/*", "*://hdslb.com/*"],
+      ["*://*.hdslb.com/*", "*://hdslb.com/*", "*://*.biliimg.com/*", "*://biliimg.com/*"],
       ["*://*.i.pximg.net/*"],
       ["*://*.sinaimg.cn/*", "*://*.video.weibocdn.com/*", "*://video.weibocdn.com/*"],
     ]);

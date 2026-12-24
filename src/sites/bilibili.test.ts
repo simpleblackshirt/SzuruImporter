@@ -23,14 +23,17 @@ describe("bilibili site adapter", () => {
     ]);
   });
 
-  it("should scope the hdslb referer rule to the bilibili cdn", () => {
+  it("should scope the bilibili referer rule to the bilibili cdns", () => {
     // Failure mode: a wildcard host pattern would rewrite Referers for
     // lookalike hosts, and a web-page-initiated rule would alter user traffic.
     const rule = bilibili.refererRule!;
     expect(rule.referer).toBe("https://www.bilibili.com/");
     expect(rule.extensionInitiatedOnly).toBe(true);
     expect(rule.urlPattern.test("https://i0.hdslb.com/bfs/new_dyn/x.png")).toBe(true);
+    // Older dynamics host on album.biliimg.com.
+    expect(rule.urlPattern.test("https://album.biliimg.com/bfs/new_dyn/x.png")).toBe(true);
     expect(rule.urlPattern.test("https://hdslb.com.evil.example/x.png")).toBe(false);
-    expect(rule.requestDomains).toEqual(["hdslb.com"]);
+    expect(rule.urlPattern.test("https://biliimg.com.evil.example/x.png")).toBe(false);
+    expect(rule.requestDomains).toEqual(["hdslb.com", "biliimg.com"]);
   });
 });

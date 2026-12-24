@@ -90,7 +90,15 @@ describe("rewriteMediaUrl: bilibili", () => {
     const post = singlePost(res);
     expect(res?.results[0].engine).toBe("bilibili");
     expect(post.contentUrl).toBe("https://i0.hdslb.com/bfs/new_dyn/afbde90f97f3a2c7fb01d35e18eda33d33715929.png");
-    // hdslb 403s foreign-referer fetches - same as element grabs.
+    // hdslb/biliimg 403 foreign-referer fetches - same as element grabs.
+    expect(post.uploadMode).toBe("content");
+  });
+
+  it("upgrades album.biliimg.com urls (older dynamics), formatless suffix included", () => {
+    const post = singlePost(
+      rewriteMediaUrl("https://album.biliimg.com/bfs/new_dyn/x.png@1416w_798h_1c", ""),
+    );
+    expect(post.contentUrl).toBe("https://album.biliimg.com/bfs/new_dyn/x.png");
     expect(post.uploadMode).toBe("content");
   });
 
@@ -110,6 +118,7 @@ describe("rewriteMediaUrl: bilibili", () => {
   it("ignores chrome asset paths (avatars, banners, UI)", () => {
     expect(rewriteMediaUrl("https://i1.hdslb.com/bfs/face/x.jpg@96w_96h_1c_1s.webp", "")).toBeUndefined();
     expect(rewriteMediaUrl("https://i0.hdslb.com/bfs/banner/x.png", "")).toBeUndefined();
+    expect(rewriteMediaUrl("https://album.biliimg.com/bfs/face/x.jpg@96w_96h_1c.webp", "")).toBeUndefined();
   });
 });
 

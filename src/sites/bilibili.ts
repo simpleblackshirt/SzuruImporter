@@ -16,20 +16,26 @@ const sourceFamilies: SourceUrlFamily[] = [
   },
 ];
 
-// The hdslb.com media CDNs 403 requests carrying a foreign Referer (no
-// referer and the bilibili referer both work). Extension pages may attach
-// their own origin as Referer, so the rule pins the bilibili one - the same
-// value the engine declares on its posts.
-const hdslbMediaUrlRegex = /^https?:\/\/([^/]+\.)?hdslb\.com\//;
+// The bilibili media CDNs (hdslb.com and biliimg.com - older dynamics host
+// on album.biliimg.com) 403 requests carrying a foreign Referer (no referer
+// and the bilibili referer both work). Extension pages may attach their own
+// origin as Referer, so the rule pins the bilibili one - the same value the
+// engine declares on its posts.
+const biliMediaUrlRegex = /^https?:\/\/([^/]+\.)?(hdslb|biliimg)\.com\//;
 
 const bilibili: SiteAdapter = {
   id: "bilibili",
   hosts,
   matchUrl: hostsToMatchUrl(hosts),
   refererRule: {
-    urlFilter: ["*://*.hdslb.com/*", "*://hdslb.com/*"],
-    urlPattern: hdslbMediaUrlRegex,
-    requestDomains: ["hdslb.com"],
+    urlFilter: [
+      "*://*.hdslb.com/*",
+      "*://hdslb.com/*",
+      "*://*.biliimg.com/*",
+      "*://biliimg.com/*",
+    ],
+    urlPattern: biliMediaUrlRegex,
+    requestDomains: ["hdslb.com", "biliimg.com"],
     referer: "https://www.bilibili.com/",
     // Attach the Referer only for requests initiated by our own extension
     // pages (background/popup) - never for requests from normal web browsing.

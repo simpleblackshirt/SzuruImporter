@@ -100,7 +100,7 @@ describe("Chromium referer mechanism (DNR session rules)", () => {
           // TAB_ID_NONE (-1): requests NOT originating from any tab - the
           // extensionInitiatedOnly equivalent (mv3-facts W1).
           tabIds: [-1],
-          requestDomains: ["hdslb.com"],
+          requestDomains: ["hdslb.com", "biliimg.com"],
           resourceTypes: ["xmlhttprequest", "image", "other"],
         },
       },
@@ -169,6 +169,8 @@ describe("gecko referer mechanism (blocking webRequest, Firefox-gated)", () => {
       urls: [
         "*://*.hdslb.com/*",
         "*://hdslb.com/*",
+        "*://*.biliimg.com/*",
+        "*://biliimg.com/*",
         "*://*.i.pximg.net/*",
         "*://*.sinaimg.cn/*",
         "*://*.video.weibocdn.com/*",
