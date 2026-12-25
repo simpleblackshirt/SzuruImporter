@@ -39,7 +39,8 @@ export function materializeScrapeResults(scrapeResults: ScrapeResults): ScrapedP
       // b. source is empty
       // The dedup guard in appendPageUrlToSource always runs, so engine-emitted
       // source variants of the page url (other locale/host/query form) never
-      // produce duplicates.
+      // produce duplicates, and listing pages (e.g. the x.com media tab, where
+      // the engine failed to resolve the post) never become the source.
       vm.source = appendPageUrlToSource(vm.source, vm.pageUrl, cfg.value.addPageUrlToSource);
 
       // Initialize instanceSpecificData with an empty object.

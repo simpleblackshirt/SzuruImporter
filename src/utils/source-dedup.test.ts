@@ -170,6 +170,52 @@ describe("appendPageUrlToSource", () => {
   });
 });
 
+describe("family-site listing pages (never appended as source)", () => {
+  // Engine failures on listing pages (e.g. the x.com media tab grid, where the
+  // engine historically found no post container) leave source empty and pageUrl
+  // at the listing url - appending it would attach the wrong attribution.
+  const mediaTab = "https://x.com/kyo_zip/media";
+  const statusUrl = "https://x.com/kyo_zip/status/1922270705929883875";
+
+  it("should not attach the media tab url to an empty source (the bug case)", () => {
+    expect(appendPageUrlToSource("", mediaTab, false)).toBe("");
+    expect(appendPageUrlToSource("", mediaTab, true)).toBe("");
+    expect(appendPageUrlToSource("", mediaTab)).toBe("");
+  });
+
+  it("should not attach the media tab url alongside a resolved post source", () => {
+    expect(appendPageUrlToSource(statusUrl, mediaTab, true)).toBe(statusUrl);
+  });
+
+  it("should not attach other twitter listing pages either", () => {
+    expect(appendPageUrlToSource("", "https://x.com/kyo_zip", true)).toBe("");
+    expect(appendPageUrlToSource("", "https://x.com/kyo_zip/with_replies", true)).toBe("");
+    expect(appendPageUrlToSource("", "https://twitter.com/kyo_zip/media", true)).toBe("");
+  });
+
+  it("should still append real post permalinks of family sites", () => {
+    expect(appendPageUrlToSource("", statusUrl, false)).toBe(statusUrl);
+    // View-suffix forms are post pages too (twitter's /photo/<n> lightbox url).
+    expect(appendPageUrlToSource("", `${statusUrl}/photo/1`, true)).toBe(`${statusUrl}/photo/1`);
+  });
+
+  it("should keep non-family sites unchanged (the page url is the post page there)", () => {
+    expect(appendPageUrlToSource("", "https://weibo.com/u/profile", false)).toBe("https://weibo.com/u/profile");
+    expect(appendPageUrlToSource("", "https://www.pixiv.net/users/12345", false)).toBe(
+      "https://www.pixiv.net/users/12345",
+    );
+  });
+
+  it("should keep rednote family pages that anchor a note id (all post forms)", () => {
+    // The modal form under /user/profile/<uid>/<noteId> IS a post permalink.
+    expect(appendPageUrlToSource("", rednoteModalPageUrl, false)).toBe(rednoteModalPageUrl);
+    // A bare profile page (no note id) is a listing page.
+    expect(appendPageUrlToSource("", "https://www.xiaohongshu.com/user/profile/5ff0e6410000000001008400", true)).toBe(
+      "",
+    );
+  });
+});
+
 describe("normalizeSourceUrl", () => {
   it("should lowercase the host and strip www, query, hash and trailing slash", () => {
     expect(normalizeSourceUrl("https://WWW.Example.com/Path/?a=1#frag")).toBe("example.com/Path");

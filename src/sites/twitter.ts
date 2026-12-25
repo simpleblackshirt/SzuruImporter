@@ -7,8 +7,12 @@ import { getErrorMessage } from "~/utils/format";
 const hosts = ["twitter.com", "mobile.twitter.com", "x.com"];
 
 // The same status is served on x.com and twitter.com with the status id as
-// the anchored last path segment.
-const sourceFamilies: SourceUrlFamily[] = [{ hosts: ["x.com", "twitter.com"], idPath: /\/status\/[^/]+$/ }];
+// the anchored last path segment. The unanchored idInPath also accepts the
+// status's view pages (/photo/<n>, /video/<n>) as post permalinks for the
+// source-append check - only the bare canonical form is an identity anchor.
+const sourceFamilies: SourceUrlFamily[] = [
+  { hosts: ["x.com", "twitter.com"], idPath: /\/status\/[^/]+$/, idInPath: /\/status\/\d+/ },
+];
 
 /**
  * The token twitter's syndication endpoint requires, derived from the status

@@ -53,16 +53,42 @@ export function urlsReferToSamePost(urlA: string, urlB: string): boolean {
 }
 
 /**
+ * True when the url is a post permalink of a known site family. Family hosts
+ * mark sites with distinct listing pages (timelines, media tabs) whose urls
+ * are never post sources: an engine that fails to resolve the post leaves the
+ * source empty and pageUrl at the listing url, and appending it would attach
+ * the wrong attribution to the upload. Hosts without family info keep the
+ * append behavior - there, the page url IS the post page.
+ */
+function isPostPermalink(url: string): boolean {
+  const parsed = parseUrl(url);
+  if (!parsed) return true;
+
+  const host = stripWww(parsed.hostname.toLowerCase());
+  const families = sourceUrlFamilies.filter((family) => family.hosts.includes(host));
+  if (families.length == 0) return true;
+
+  return families.some(
+    (family) => family.idPath.test(parsed.pathname) || (family.idInPath?.test(parsed.pathname) ?? false),
+  );
+}
+
+/**
  * Appends the page url to the source field if wanted, unless the source already
  * refers to the same post: engines often already emit the page url as source,
  * possibly in another locale/host/query variant.
  * The dedup check always runs, only appending is governed by addPageUrlToSource.
+ * Family-site listing pages (e.g. x.com/<user>/media) are never appended: they
+ * are not the picked post's page, so neither the empty-source fallback nor the
+ * explicit setting may promote them to the source.
  */
 export function appendPageUrlToSource(source: string, pageUrl: string, addPageUrlToSource?: boolean): string {
   // Engine-emitted posts always carry a source, but hand-shaped or foreign
   // data can omit it - treat a missing source as empty instead of throwing.
   source ??= "";
   if (source.split("\n").some((line) => urlsReferToSamePost(line, pageUrl))) return source;
+
+  if (!isPostPermalink(pageUrl)) return source;
 
   if (addPageUrlToSource || source == "") {
     if (source != "") source += "\n";

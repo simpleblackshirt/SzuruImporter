@@ -60,7 +60,9 @@ describe("twitter site adapter", () => {
 
   it("should carry the status family for x.com/twitter.com source dedup", () => {
     // Relocated verbatim from the former utils POST_ID_FAMILIES entry.
-    expect(twitter.sourceFamilies).toEqual([{ hosts: ["x.com", "twitter.com"], idPath: /\/status\/[^/]+$/ }]);
+    expect(twitter.sourceFamilies).toEqual([
+      { hosts: ["x.com", "twitter.com"], idPath: /\/status\/[^/]+$/, idInPath: /\/status\/\d+/ },
+    ]);
   });
 
   it("should carry a content resolver (video placeholder posts)", () => {

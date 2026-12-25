@@ -44,6 +44,13 @@ export const LOCALE_PATH_SEGMENTS = new Set([
 export interface SourceUrlFamily {
   hosts: string[];
   idPath: RegExp;
+  /**
+   * Unanchored id-in-path pattern matching every post-page form (canonical +
+   * view suffixes like twitter's /photo/<n>). Optional; only the source-append
+   * permalink check consumes it (isPostPermalink), never the same-post dedup -
+   * idPath stays the sole identity anchor there.
+   */
+  idInPath?: RegExp;
 }
 
 /**
