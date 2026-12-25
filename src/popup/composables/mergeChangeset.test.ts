@@ -3,7 +3,7 @@ import type { MicroTag, Post } from "~/api/models";
 import { TagDetails } from "~/models";
 import type { ScrapedPostDetails } from "~/models";
 import type { MergeChangesetOptions, MergeEdits } from "./mergeChangeset";
-import { appendScrapedSource, mergeChangeset, scrapedMissingTags } from "./mergeChangeset";
+import { appendScrapedSource, mergeChangeset, scrapedMissingTags, scrapedTagsForSave } from "./mergeChangeset";
 
 // Dual-line rednote source format, mirroring the source-dedup oracle suite:
 // line 1 the browsed href, line 2 the tokenless canonical explore url.
@@ -131,6 +131,42 @@ describe("scrapedMissingTags", () => {
   it("should preserve scraped tag order when returning missing tags", () => {
     const scrapedTags = [tagDetails("c"), tagDetails("a"), tagDetails("b")];
     expect(scrapedMissingTags([microTag("a")], scrapedTags).map((t) => t.name)).toEqual(["c", "b"]);
+  });
+});
+
+describe("scrapedTagsForSave", () => {
+  it("should union tagsToAdd with the scraped tags, deduped by name", () => {
+    // addMissingTags pushes references to scrapedPost.tags entries, so the
+    // added tags are duplicated in the union input by construction.
+    const tagsToAdd = [tagDetails("added"), tagDetails("other")];
+    const scrapedTags = [tagDetails("scraped-1"), tagDetails("added"), tagDetails("scraped-2")];
+
+    expect(scrapedTagsForSave(tagsToAdd, scrapedTags).map((t) => t.name)).toEqual([
+      "added",
+      "other",
+      "scraped-1",
+      "scraped-2",
+    ]);
+  });
+
+  it("should keep the tagsToAdd entry when a scraped duplicate exists", () => {
+    // The tagsToAdd entry carries the staged/category state
+    // createStagedTags materializes; the plain scraped duplicate must not win.
+    const staged = tagDetails("added");
+    staged.staged = { implications: ["base_tag"] };
+    staged.category = "artist";
+    const scrapedTags = [tagDetails("added"), tagDetails("other")];
+
+    const result = scrapedTagsForSave([staged], scrapedTags);
+
+    expect(result).toHaveLength(2);
+    expect(result[0]).toBe(staged);
+    expect(result[0].staged).toEqual({ implications: ["base_tag"] });
+  });
+
+  it("should pass through scraped tags when nothing is being added", () => {
+    const scrapedTags = [tagDetails("a"), tagDetails("b")];
+    expect(scrapedTagsForSave([], scrapedTags).map((t) => t.name)).toEqual(["a", "b"]);
   });
 });
 

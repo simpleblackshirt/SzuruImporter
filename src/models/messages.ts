@@ -108,8 +108,10 @@ export class PostUpdateCommandData {
     public readonly updateRequest: UpdatePostRequest,
     public readonly selectedSite: SzuruSiteConfig,
     /**
-     * Scraped tags the merge adds to the post, so the background can sync
-     * their categories and profile urls after the update (see applyTagFixup).
+     * Scraped tags involved in the merge - added and already present - so the
+     * background can sync their categories and profile urls after the update
+     * (see applyTagFixup). Tags the post already has (e.g. an artist tag
+     * known by an alias) get their description updated too.
      */
     public readonly scrapedTags: TagDetails[] = [],
   ) {}

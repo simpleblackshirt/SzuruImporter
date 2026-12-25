@@ -209,6 +209,26 @@ describe("computeTagUpdates", () => {
     ]);
   });
 
+  it("merges profile urls into the description when matching via a non-primary alias", () => {
+    // Failure mode caught: alias-matched tags only got their category synced.
+    // The description fixup must behave the same as a primary-name match.
+    const categories = [category("general", true), category("artist")];
+    const instanceTags = [instanceTag(["primary", "artist_alias"], "artist", 4)];
+    const scraped = [scrapedTagWith("artist_alias", "artist", "https://x.com/alias")];
+
+    expect(computeTagUpdates(instanceTags, scraped, categories)).toEqual([
+      { name: "primary", version: 4, description: "https://x.com/alias" },
+    ]);
+  });
+
+  it("emits nothing when an alias-matched tag already has the profile url", () => {
+    const categories = [category("general", true), category("artist")];
+    const instanceTags = [instanceTag(["primary", "artist_alias"], "artist", 4, "bio\nhttps://x.com/alias")];
+    const scraped = [scrapedTagWith("artist_alias", "artist", "https://x.com/alias")];
+
+    expect(computeTagUpdates(instanceTags, scraped, categories)).toEqual([]);
+  });
+
   it("emits nothing when neither category nor description change", () => {
     const categories = [category("general", true), category("artist")];
     const instanceTags = [instanceTag(["artist_tag"], "artist", 5, "bio\nhttps://x.com/artist")];

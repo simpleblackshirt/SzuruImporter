@@ -298,9 +298,11 @@ async function updatePost(data: PostUpdateCommandData) {
 
     const updatedPost = await szuru.updatePost(data.postId, data.updateRequest);
 
-    // The merge may have added tags to the post - sync scraped categories and
-    // profile urls onto them, same as the upload flow does. The merge UI has
-    // no per-tag state display, so nothing is reported here.
+    // Sync scraped categories and profile urls onto the post's tags, same as
+    // the upload flow does - including tags the post already had (e.g. an
+    // artist tag known by an alias gets the profile url merged into its
+    // description). The merge UI has no per-tag state display, so nothing is
+    // reported here.
     await applyTagFixup(szuru, data.scrapedTags, updatedPost.tags);
 
     info.state = "uploaded";

@@ -9,7 +9,7 @@ import { cfg, useMergeStore, usePopupStore } from "~/stores";
 import { emptyPost, ensurePostHasContentToken, getCreatedTagsText, getUrl } from "~/utils";
 import { dedupeStaged, stripStagedImplications, toStagedInfos, type StagedTagInfo } from "~/utils/staged-tags";
 import { encodeTagName } from "~/utils";
-import { appendScrapedSource, mergeChangeset, scrapedMissingTags } from "../composables/mergeChangeset";
+import { appendScrapedSource, mergeChangeset, scrapedMissingTags, scrapedTagsForSave } from "../composables/mergeChangeset";
 import { useKeyboardShortcuts } from "../composables/useShortcuts";
 import { pushTagWithImplications } from "../composables/tagImplications";
 import { cycleSafety } from "~/utils/keyboard";
@@ -235,7 +235,14 @@ async function mergeChanges() {
     info: { state: "uploading", instancePostId: existingPostRo.id },
   });
 
-  const cmdData = new PostUpdateCommandData(existingPostRo.id, req, szuruConfig, cloneDeep(tagsToAdd));
+  const cmdData = new PostUpdateCommandData(
+    existingPostRo.id,
+    req,
+    szuruConfig,
+    // All scraped tags, not just the added ones: the post-save fixup syncs
+    // categories/profile urls onto tags the post already has too.
+    cloneDeep(scrapedTagsForSave(tagsToAdd, scrapedPost.tags)),
+  );
   const cmd = new BrowserCommand("update_post", cmdData);
   await browser.runtime.sendMessage(cmd);
 }

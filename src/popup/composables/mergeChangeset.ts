@@ -51,6 +51,26 @@ export function scrapedMissingTags(postTags: MicroTag[], scrapedTags: TagDetails
 }
 
 /**
+ * The scraped tags a merge save hands to the background: the tags being added
+ * (their staged/category state is what createStagedTags materializes) plus
+ * every other scraped tag, so the post-save fixup can sync categories and
+ * profile urls onto tags the post already has too - an artist tag present
+ * under an alias gets its description updated just like on a fresh upload.
+ * Deduped by name with tagsToAdd winning, since its entries carry the staged
+ * state a plain scraped duplicate lacks.
+ */
+export function scrapedTagsForSave(tagsToAdd: TagDetails[], scrapedTags: TagDetails[]): TagDetails[] {
+  const seen = new Set<string>();
+  const result: TagDetails[] = [];
+  for (const tag of [...tagsToAdd, ...scrapedTags]) {
+    if (seen.has(tag.name)) continue;
+    seen.add(tag.name);
+    result.push(tag);
+  }
+  return result;
+}
+
+/**
  * Computes the merge changeset: diffs the editable state against the server
  * post and builds the UpdatePostRequest. Pure aside from the injected
  * ensureContentToken side effect, which is awaited before the token is read.
