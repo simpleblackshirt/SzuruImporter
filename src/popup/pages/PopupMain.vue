@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useDark } from "@vueuse/core";
-import { getUrl, getPostInfoSummary } from "~/utils";
-import { TagDetails, PoolDetails, ScrapedPostDetails } from "~/models";
+import { getUrl, getPostInfoSummary, mediaInfoToString } from "~/utils";
+import { TagDetails, PoolDetails, ScrapedPostDetails, SimilarPostInfo } from "~/models";
 import { isMobile, isPanelSurface } from "~/env";
 import { cfg, usePopupStore } from "~/stores";
 import SzurubooruApi from "~/api";
@@ -204,6 +204,14 @@ function removePool(pool: PoolDetails) {
 function getActiveSitePostUrl(postId: number): string {
   if (!selectedSite.value) return "";
   return getUrl(selectedSite.value.domain, "post", postId.toString());
+}
+
+// "Post 123 looks 98% similar (1920x1080, 1.2 MB)" - the parenthesized part
+// only appears when at least one of resolution/fileSize is known.
+function getSimilarPostText(similarPost: SimilarPostInfo): string {
+  const info = mediaInfoToString(similarPost.canvasWidth, similarPost.canvasHeight, similarPost.fileSize);
+  const base = `Post ${similarPost.id} looks ${similarPost.percentage}% similar`;
+  return info ? `${base} (${info})` : base;
 }
 
 function addTag(tag: TagDetails) {
@@ -642,9 +650,7 @@ useDark();
         :key="similarPost.id"
         class="has-merge-button"
       >
-        <a :href="getActiveSitePostUrl(similarPost.id)"
-          >Post {{ similarPost.id }} looks {{ similarPost.percentage }}% similar</a
-        >
+        <a :href="getActiveSitePostUrl(similarPost.id)">{{ getSimilarPostText(similarPost) }}</a>
 
         <!-- TODO: Maybe a 5px gap here? -->
 

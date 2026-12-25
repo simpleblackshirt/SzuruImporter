@@ -117,6 +117,20 @@ export function resolutionToString(resolution: [number, number]) {
   return "";
 }
 
+// "1920x1080, 1.2 MB" - resolution and file size in one string, used where
+// two versions of the same content are compared side by side (merge page,
+// similar-posts list). Unknown parts are simply omitted.
+export function mediaInfoToString(width?: number, height?: number, fileSize?: number): string {
+  const parts = [];
+  if (width && height) {
+    parts.push(`${width}x${height}`);
+  }
+  if (fileSize) {
+    parts.push(byteSize(fileSize).toString());
+  }
+  return parts.join(", ");
+}
+
 export function getPostInfoSummary(post: ScrapedPostDetails) {
   const parts = [];
   if (post.contentSize) {

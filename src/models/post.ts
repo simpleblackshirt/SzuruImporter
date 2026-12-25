@@ -128,11 +128,19 @@ export interface SimpleImageSearchResult {
 export interface SimpleSimilarPost {
   distance: number;
   postId: number;
+  // Optional so reverse-search results cached before these fields existed
+  // still satisfy the interface - the UI just omits the missing info.
+  canvasWidth?: number;
+  canvasHeight?: number;
+  fileSize?: number;
 }
 
 export class SimilarPostInfo {
   constructor(
     public readonly id: number,
     public readonly percentage: number,
+    public readonly canvasWidth?: number,
+    public readonly canvasHeight?: number,
+    public readonly fileSize?: number,
   ) {}
 }

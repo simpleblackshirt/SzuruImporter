@@ -57,7 +57,16 @@ export function useSimilarSearch(szuru: ComputedRef<SzurubooruApi | undefined>) 
 
       instanceSpecificData.reverseSearchResult = {
         exactPostId: res.exactPost?.id,
-        similarPosts: res.similarPosts.map((x) => <SimpleSimilarPost>{ postId: x.post.id, distance: x.distance }),
+        similarPosts: res.similarPosts.map(
+          (x) =>
+            <SimpleSimilarPost>{
+              postId: x.post.id,
+              distance: x.distance,
+              canvasWidth: x.post.canvasWidth,
+              canvasHeight: x.post.canvasHeight,
+              fileSize: x.post.fileSize,
+            },
+        ),
       };
     } catch (ex: any) {
       instanceSpecificData.genericError = "Couldn't reverse search. " + getErrorMessage(ex);

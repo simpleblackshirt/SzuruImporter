@@ -6,7 +6,7 @@ import { isMobile } from "~/env";
 import { useRouter } from "vue-router";
 import { BrowserCommand, PostUpdateCommandData, TagDetails } from "~/models";
 import { cfg, useMergeStore, usePopupStore } from "~/stores";
-import { emptyPost, ensurePostHasContentToken, getCreatedTagsText, getUrl } from "~/utils";
+import { emptyPost, ensurePostHasContentToken, getCreatedTagsText, getUrl, mediaInfoToString } from "~/utils";
 import { dedupeStaged, stripStagedImplications, toStagedInfos, type StagedTagInfo } from "~/utils/staged-tags";
 import { encodeTagName } from "~/utils";
 import { appendScrapedSource, mergeChangeset, scrapedMissingTags, scrapedTagsForSave } from "../composables/mergeChangeset";
@@ -63,6 +63,15 @@ const sourcesRemoved = ref(0);
 const tagsRemoved = ref(0);
 
 const contentUrl = computed(() => (imageToKeep.value == "current" ? post.value.contentUrl : scrapedPost?.contentUrl));
+
+// Resolution + file size of the two content alternatives, shown in the
+// Current/New radio labels so quality differences are visible at a glance.
+const currentMediaInfo = computed(() =>
+  mediaInfoToString(post.value.canvasWidth, post.value.canvasHeight, post.value.fileSize),
+);
+const newMediaInfo = computed(() =>
+  mediaInfoToString(scrapedPost?.resolution?.[0], scrapedPost?.resolution?.[1], scrapedPost?.contentSize),
+);
 
 function removeExistingTag(tag: TagDetails) {
   const idx = post.value.tags.findIndex((x) => x.names == tag.names);
@@ -519,14 +528,12 @@ useKeyboardShortcuts(
           <div style="display: flex; gap: 10px; margin: 10px 0">
             <label>
               <input type="radio" value="current" v-model="imageToKeep" />
-              Current ({{ post.canvasWidth }}x{{ post.canvasHeight }})
+              Current ({{ currentMediaInfo }})
             </label>
-
-            <!-- TODO: Also display filesize -->
 
             <label>
               <input type="radio" value="new" v-model="imageToKeep" />
-              New ({{ scrapedPost?.resolution?.[0] }}x{{ scrapedPost?.resolution?.[1] }})
+              New ({{ newMediaInfo }})
             </label>
           </div>
 

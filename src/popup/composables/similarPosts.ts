@@ -12,7 +12,15 @@ export function getSimilarPosts(data?: DeepReadonly<SimpleImageSearchResult>): S
       continue;
     }
 
-    lst.push(new SimilarPostInfo(similarPost.postId, Math.round(100 - similarPost.distance * 100)));
+    lst.push(
+      new SimilarPostInfo(
+        similarPost.postId,
+        Math.round(100 - similarPost.distance * 100),
+        similarPost.canvasWidth,
+        similarPost.canvasHeight,
+        similarPost.fileSize,
+      ),
+    );
   }
 
   return lst;
