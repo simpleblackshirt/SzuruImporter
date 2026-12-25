@@ -1,7 +1,7 @@
 import type { Menus, Tabs } from "webextension-polyfill";
 import type { ScrapeResults } from "neo-scraper";
 import { getErrorMessage } from "~/utils";
-import { BrowserCommand, GrabElementResult, GrabPostElementCommandData } from "~/models";
+import { BrowserCommand, GrabElementResult, GrabPostElementCommandData, grabContentHash } from "~/models";
 import { isPanelOpenIn } from "./panel";
 import { siteAdapters } from "~/sites";
 import { rewriteMediaUrl } from "~/sites/mediaRewrites";
@@ -140,10 +140,15 @@ async function grabElement(info: Menus.OnClickData, tabId: number): Promise<Grab
 async function stashGrab(value: Record<string, unknown>, tab: Tabs.Tab) {
   // The identity rides along so the stashed grab is restorable in the popup
   // like a tab grab: the persisted state survives only while the source tab
-  // stays on this url (see GrabIdentity / usePopupStatePersistence).
+  // stays on this url (see GrabIdentity / usePopupStatePersistence). The
+  // content hash (from the raw scrape) lets the consumer tell a same-element
+  // re-grab (reopen) from another element grabbed on the same page
+  // (replacement). Failure stashes carry no scrapeResults and thus no hash -
+  // the tab/url verdict applies to them.
   const grab = {
     windowId: tab.windowId,
     sourceTabs: [{ id: tab.id as number, url: tab.url }],
+    contentHash: grabContentHash(value.scrapeResults),
   };
   await browser.storage.local.set({
     [STASH_KEY]: { grabbedAt: Date.now(), grab, ...value },

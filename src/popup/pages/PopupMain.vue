@@ -332,9 +332,10 @@ onMounted(async () => {
     watchStashedGrabs();
   }
   if (pop.posts.length == 0) {
-    // Opening precedence: a context-menu grab for a DIFFERENT page wins
-    // (deliberate replacement); a same-page re-grab is treated as a reopen
-    // and dropped by pickupStashedGrab, so the persisted state - restored
+    // Opening precedence: a context-menu grab of DIFFERENT content wins
+    // (another element on the same page, or another page - deliberate
+    // replacement); a same-ELEMENT re-grab is treated as a reopen and
+    // dropped by pickupStashedGrab, so the persisted state - restored
     // only while this surface still sits on the grabbed tab with an
     // unchanged url - comes back with the user's pending edits; only then
     // the active-tab auto-grab.

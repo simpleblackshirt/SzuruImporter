@@ -16,6 +16,16 @@ import type { ScrapedPostDetails } from "./post";
 export interface GrabIdentity {
   windowId?: number;
   sourceTabs: Array<{ id: number; url?: string }>;
+  /**
+   * Fingerprint of WHAT was scraped (see grabContentHash). Same tab + url is
+   * not enough to call a context grab a "reopen" of the current session: a
+   * media page keeps one url across its elements, so the hash - not the
+   * location - must tell a same-element re-grab from another element grabbed
+   * on the same page. Missing on failure stashes (nothing was scraped) and
+   * on sessions persisted before it existed; a missing hash only weakens the
+   * comparison, like an unknown url.
+   */
+  contentHash?: string;
 }
 
 /**
@@ -83,10 +93,51 @@ export function toGrabIdentity(value: unknown): GrabIdentity | undefined {
     }));
   if (sourceTabs.length == 0) return undefined;
   const windowId = (value as GrabIdentity).windowId;
+  const contentHash = (value as GrabIdentity).contentHash;
   return {
     windowId: typeof windowId == "number" ? windowId : undefined,
     sourceTabs,
+    contentHash: typeof contentHash == "string" && contentHash.length > 0 ? contentHash : undefined,
   };
+}
+
+/**
+ * Fingerprint of what a grab scraped, recorded on the GrabIdentity by both
+ * writers (the background's stash and the popup's tab grab). The stash
+ * pickup compares it against the current session's fingerprint to tell a
+ * re-grab of the SAME element (a reopen - keep the pending edits) from
+ * another element grabbed on the same page (a deliberate replacement - pick
+ * the stash up), since tab + url cannot distinguish the two there.
+ *
+ * Computed from the RAW scrape on both sides - never from pipeline-resolved
+ * posts (video placeholder swaps, lofter permalink upgrades would make the
+ * two sides incomparable). Per-post identity is the first defined url of
+ * contentUrl / previewUrl / extraContentUrl / pageUrl, sorted so post order
+ * (multi-post page grabs) does not leak into the comparison. blob: stream
+ * pointers (twitter video stubs) are stable per element within a document,
+ * and a reload invalidates the whole persisted session anyway
+ * (background/sessionState.ts), so they do not break the comparison.
+ *
+ * The result is a plain STRING, not an array: Chromium's storage.session
+ * onChanged delivery mangles nested arrays into index-keyed objects, and
+ * plain strings survive it (same reasoning as PersistedPopupState.writerId).
+ */
+export function grabContentHash(scrapeResults: unknown): string | undefined {
+  const results = (scrapeResults as { results?: unknown } | undefined)?.results;
+  if (!Array.isArray(results)) return undefined;
+  const identities = results
+    .flatMap((result) => (Array.isArray((result as { posts?: unknown }).posts) ? (result as { posts: unknown[] }).posts : []))
+    .map((post) => {
+      const urls = post as { contentUrl?: unknown; previewUrl?: unknown; extraContentUrl?: unknown; pageUrl?: unknown };
+      const identity = [urls.contentUrl, urls.previewUrl, urls.extraContentUrl, urls.pageUrl].find(
+        (url) => typeof url == "string" && url.length > 0,
+      );
+      return typeof identity == "string" ? identity : "";
+    });
+  // Nothing identifiable (no posts, or posts without any url): no evidence
+  // of WHAT was grabbed - undefined keeps the tab/url-only verdict.
+  const hash = identities.slice().sort().join("\n");
+  return hash.length > 0 ? hash : undefined;
 }
 
 /**

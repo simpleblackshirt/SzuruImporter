@@ -5,6 +5,7 @@ import {
   BrowserCommand,
   POPUP_SESSION_STATE_KEY,
   ScrapedPostDetails,
+  grabContentHash,
   isPersistedPopupState,
   toGrabIdentity,
 } from "~/models";
@@ -127,14 +128,6 @@ export function useGrabPost(deps: GrabPostDeps) {
     const selectedTabs = await getSelectedTabs();
     const selectedTabIds = selectedTabs.map((tab) => tab.id as number);
 
-    // Record where these posts came from: the persisted state's restore
-    // guard (usePopupStatePersistence) only offers old info while the popup
-    // reopens on one of these tabs, still on the same url.
-    pop.grab = {
-      windowId: selectedTabs[0].windowId,
-      sourceTabs: selectedTabs.map((tab) => ({ id: tab.id as number, url: tab.url })),
-    };
-
     const scrapeResults: ScrapeResults = new ScrapeResults();
     for (const selectedTabId of selectedTabIds) {
       // Send 'grab_post' to the content script on the active tabs
@@ -161,6 +154,17 @@ export function useGrabPost(deps: GrabPostDeps) {
 
     console.dir(scrapeResults);
 
+    // Record where these posts came from: the persisted state's restore
+    // guard (usePopupStatePersistence) only offers old info while the popup
+    // reopens on one of these tabs, still on the same url. The content hash
+    // comes from the RAW scrape (pre-materialization) so it stays comparable
+    // with the background's stash hashes (see sameGrabIdentity).
+    pop.grab = {
+      windowId: selectedTabs[0].windowId,
+      sourceTabs: selectedTabs.map((tab) => ({ id: tab.id as number, url: tab.url })),
+      contentHash: grabContentHash(scrapeResults),
+    };
+
     pop.posts.splice(0);
     pop.posts.push(...materializeScrapeResults(scrapeResults));
     // Same early arming as the stash pickup: the pipeline below is network
@@ -171,11 +175,22 @@ export function useGrabPost(deps: GrabPostDeps) {
     }
   }
 
-  /** Identity match: some source tab id, same url when both sides know it. */
+  /**
+   * Identity match: some source tab id, same url when both sides know it,
+   * and - when both sides carry one - the same content hash. A differing
+   * hash means another element was grabbed on the same page: a deliberate
+   * replacement, not a reopen. Missing hashes (failure stashes, sessions
+   * persisted before the hash existed) only weaken the check, like unknown
+   * urls.
+   */
   function sameGrabIdentity(a: GrabIdentity, b: GrabIdentity): boolean {
-    return b.sourceTabs.some((st) =>
+    const sameTab = b.sourceTabs.some((st) =>
       a.sourceTabs.some((ss) => ss.id == st.id && (ss.url === undefined || st.url === undefined || ss.url == st.url)),
     );
+    if (!sameTab) {
+      return false;
+    }
+    return a.contentHash === undefined || b.contentHash === undefined || a.contentHash == b.contentHash;
   }
 
   /**
@@ -226,15 +241,18 @@ export function useGrabPost(deps: GrabPostDeps) {
     }
 
     // A stash whose identity matches the session the user is already working
-    // on is a REOPEN, not a replacement: re-right-clicking an element of the
-    // same page is the common way to bring the popup back, and replacing the
-    // session with a fresh scrape of the same post would drop pending tag
-    // edits. The scrape is discarded - Re-grab is the explicit refresh - and
-    // "none" sends the popup to the session restore / makes the panel's live
-    // watcher a no-op. A different tab or url still replaces everything, so
-    // wipe-on-navigate (background/sessionState.ts) stays intact. This also
-    // covers failure stashes: a failed right-click on the page already being
-    // worked on must not degrade the session to an empty store + banner.
+    // on is a REOPEN, not a replacement: re-right-clicking the SAME element
+    // is the common way to bring the popup back, and replacing the session
+    // with a fresh scrape would drop pending tag edits. The scrape is
+    // discarded - Re-grab is the explicit refresh - and "none" sends the
+    // popup to the session restore / makes the panel's live watcher a no-op.
+    // A different tab or url still replaces everything, so wipe-on-navigate
+    // (background/sessionState.ts) stays intact - and so does grabbing
+    // ANOTHER element of the same page: there tab+url match, but the stash's
+    // content hash (what was scraped) differs from the session's, which
+    // makes it a replacement (see sameGrabIdentity). This also covers
+    // failure stashes: a failed right-click on the page already being worked
+    // on must not degrade the session to an empty store + banner.
     const stashIdentity = toGrabIdentity(stored.grab);
     if (stashIdentity && (await isSameGrabContext(stashIdentity))) {
       await removeStash(stored.grabbedAt);

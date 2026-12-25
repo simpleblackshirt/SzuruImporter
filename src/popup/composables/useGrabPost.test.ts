@@ -32,7 +32,7 @@ const testCtx = vi.hoisted(() => {
 // which throws outside of a real extension environment.
 vi.mock("webextension-polyfill", () => testCtx.browserStub);
 
-import { POPUP_SESSION_STATE_KEY } from "~/models";
+import { POPUP_SESSION_STATE_KEY, grabContentHash } from "~/models";
 import { cfg, usePopupStore } from "~/stores";
 import { flushPopupState } from "./usePopupStatePersistence";
 import { useGrabPost } from "./useGrabPost";
@@ -259,6 +259,7 @@ describe("grabPost (tab grab, regression guard)", () => {
         { id: 1, url: "https://x.com/1" },
         { id: 2, url: "https://x.com/2" },
       ],
+      contentHash: grabContentHash(stashedScrapeResults),
     });
   });
 
@@ -270,7 +271,11 @@ describe("grabPost (tab grab, regression guard)", () => {
     await grabPost();
 
     expect(pop.posts).toHaveLength(1);
-    expect(pop.grab).toEqual({ windowId: 3, sourceTabs: [{ id: 1, url: undefined }] });
+    expect(pop.grab).toEqual({
+      windowId: 3,
+      sourceTabs: [{ id: 1, url: undefined }],
+      contentHash: grabContentHash(stashedScrapeResults),
+    });
   });
 });
 
@@ -487,6 +492,49 @@ describe("same-context re-grab (reopen, not replace)", () => {
     pop.posts.push({ id: "keep-me", name: "edited post", tags: [] } as any);
     pop.grab = identity;
     const stash = { grabbedAt: Date.now(), targetUrl: "", grab: identity, scrapeResults: stashedScrapeResults };
+    testCtx.browserStub.storage.local.get.mockResolvedValue({ contextGrabStash: stash });
+
+    const picked = await pickupStashedGrab();
+
+    expect(picked).toBe("none");
+    expect(pop.posts).toHaveLength(1);
+    expect(pop.posts[0].name).toBe("edited post");
+    expect(testCtx.browserStub.storage.local.remove).toHaveBeenCalledWith("contextGrabStash");
+  });
+
+  it("replaces the session when ANOTHER element of the same page was grabbed (content hash differs)", async () => {
+    const { pop, pickupStashedGrab } = await makeComposable();
+    pop.posts.push({ id: "old", tags: [] } as any);
+    pop.grab = { ...identity, contentHash: grabContentHash(stashedScrapeResults) };
+    const stash = {
+      grabbedAt: Date.now(),
+      targetUrl: "",
+      // Same tab + url, but the right-click hit a different media element:
+      // the scrape's identity urls differ.
+      grab: { ...identity, contentHash: "https://pbs.twimg.com/media/other.jpg" },
+      scrapeResults: stashedScrapeResults,
+    };
+    testCtx.browserStub.storage.local.get.mockResolvedValue({ contextGrabStash: stash });
+
+    const picked = await pickupStashedGrab();
+
+    expect(picked).toBe("picked");
+    expect(pop.posts).toHaveLength(1);
+    expect(pop.posts[0].name).toBe("[twitter] Post 1");
+    // The session now carries the new grab's identity, hash included.
+    expect(pop.grab?.contentHash).toBe("https://pbs.twimg.com/media/other.jpg");
+  });
+
+  it("drops a same-ELEMENT re-grab on the same page (content hash matches)", async () => {
+    const { pop, pickupStashedGrab } = await makeComposable();
+    pop.posts.push({ id: "keep-me", name: "edited post", tags: [] } as any);
+    pop.grab = { ...identity, contentHash: grabContentHash(stashedScrapeResults) };
+    const stash = {
+      grabbedAt: Date.now(),
+      targetUrl: "",
+      grab: { ...identity, contentHash: grabContentHash(stashedScrapeResults) },
+      scrapeResults: stashedScrapeResults,
+    };
     testCtx.browserStub.storage.local.get.mockResolvedValue({ contextGrabStash: stash });
 
     const picked = await pickupStashedGrab();

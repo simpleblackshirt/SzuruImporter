@@ -180,8 +180,14 @@ describe("grab dispatch", () => {
     expect(stash.contextGrabStash.scrapeResults.results[0].engine).toBe("twitter");
     expect(stash.contextGrabStash.scrapeResults.results[0].posts).toHaveLength(1);
     // The grab identity rides along so the popup can restore this grab later
-    // (see GrabIdentity / usePopupStatePersistence).
-    expect(stash.contextGrabStash.grab).toEqual({ windowId: undefined, sourceTabs: [{ id: 42, url: undefined }] });
+    // (see GrabIdentity / usePopupStatePersistence) - with the content hash
+    // from the raw scrape, so the popup can tell a same-element re-grab from
+    // another element grabbed on the same page (same tab + url there).
+    expect(stash.contextGrabStash.grab).toEqual({
+      windowId: undefined,
+      sourceTabs: [{ id: 42, url: undefined }],
+      contentHash: "https://pbs.twimg.com/media/abc.jpg?format=jpg&name=orig",
+    });
 
     // Success is silent - the auto-opened popup is the feedback.
     expect(testCtx.browserStub.action.openPopup).toHaveBeenCalledTimes(1);
@@ -207,6 +213,7 @@ describe("grab dispatch", () => {
     expect(stash.contextGrabStash.grab).toEqual({
       windowId: 8,
       sourceTabs: [{ id: 42, url: "https://x.com/someone/status/123" }],
+      contentHash: "https://pbs.twimg.com/media/abc.jpg?format=jpg&name=orig",
     });
   });
 
@@ -220,6 +227,9 @@ describe("grab dispatch", () => {
     const [stash] = testCtx.browserStub.storage.local.set.mock.calls[0];
     expect(stash.contextGrabStash.error).toContain("No post found under the right-clicked element. [no-container]");
     expect(stash.contextGrabStash.scrapeResults).toBeUndefined();
+    // Nothing was scraped, so there is no content hash: the tab/url verdict
+    // governs the reopen comparison for failures.
+    expect(stash.contextGrabStash.grab.contentHash).toBeUndefined();
     // The popup claims the failure - open it even on failure.
     expect(testCtx.browserStub.action.openPopup).toHaveBeenCalledTimes(1);
   });
