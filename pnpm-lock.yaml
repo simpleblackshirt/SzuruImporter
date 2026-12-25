@@ -27,8 +27,8 @@ importers:
         specifier: ^6.3.0
         version: 6.3.0
       neo-scraper:
-        specifier: git+https://github.com/simpleblackshirt/neo-scraper.git#v0.16.3
-        version: https://codeload.github.com/simpleblackshirt/neo-scraper/tar.gz/96aec8f517c606bc41c4d26b23e442bf5a447a6b
+        specifier: git+https://github.com/simpleblackshirt/neo-scraper.git#v0.16.5
+        version: https://codeload.github.com/simpleblackshirt/neo-scraper/tar.gz/4a0da5c25ae3fbc2e409f5a359021a666c3b533e
       pinia:
         specifier: ^4.1.0
         version: 4.1.0(@vue/devtools-api@8.2.1)(typescript@5.9.3)(vue@3.5.44(typescript@5.9.3))
@@ -2531,9 +2531,9 @@ packages:
   natural-compare@1.4.0:
     resolution: {integrity: sha512-OWND8ei3VtNC9h7V60qff3SVobHr996CTwgxubgyQYEpg290h9J0buyECNNJexkFm5sOajh5G116RYA1c8ZMSw==}
 
-  neo-scraper@https://codeload.github.com/simpleblackshirt/neo-scraper/tar.gz/96aec8f517c606bc41c4d26b23e442bf5a447a6b:
-    resolution: {gitHosted: true, integrity: sha512-qQnHViXaovjwbyJQLoH7tHCB//QNCu1IdbfM9YU9MLoKTw5dINoOi5IVaDYzBGixvhtaqbElHsrgjQ34JTrROw==, tarball: https://codeload.github.com/simpleblackshirt/neo-scraper/tar.gz/96aec8f517c606bc41c4d26b23e442bf5a447a6b}
-    version: 0.16.3
+  neo-scraper@https://codeload.github.com/simpleblackshirt/neo-scraper/tar.gz/4a0da5c25ae3fbc2e409f5a359021a666c3b533e:
+    resolution: {gitHosted: true, integrity: sha512-Wc8goSj8ORQeljQSGsOdW1+sGMMBZBXNLphMZcvYMfhm78h/+9HNyNo0yvNKJMDRoAZJMTYm9IYael4N/jAVhA==, tarball: https://codeload.github.com/simpleblackshirt/neo-scraper/tar.gz/4a0da5c25ae3fbc2e409f5a359021a666c3b533e}
+    version: 0.16.5
 
   nice-try@1.0.5:
     resolution: {integrity: sha512-1nh45deeb5olNY7eX82BkPO7SSxR5SSYJiPTrTdFUVYwAl8CKMA5N9PjTYkHiRjisVcxcQ1HXdLhx2qxxJzLNQ==}
@@ -5924,7 +5924,7 @@ snapshots:
 
   natural-compare@1.4.0: {}
 
-  neo-scraper@https://codeload.github.com/simpleblackshirt/neo-scraper/tar.gz/96aec8f517c606bc41c4d26b23e442bf5a447a6b:
+  neo-scraper@https://codeload.github.com/simpleblackshirt/neo-scraper/tar.gz/4a0da5c25ae3fbc2e409f5a359021a666c3b533e:
     dependencies:
       js-cookie: 3.0.8
       turndown: 7.2.5

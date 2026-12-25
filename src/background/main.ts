@@ -1,5 +1,5 @@
 import { encodeTagName, getErrorMessage, getUrl } from "~/utils";
-import { refererRules } from "~/sites";
+import { canonicalizeProfileUrl, refererRules } from "~/sites";
 import {
   BrowserCommand,
   PostUploadCommandData,
@@ -63,7 +63,7 @@ async function applyTagFixup(
 
   const tags = (await szuru.getTags(candidateNames.map(encodeTagName).join())).results;
   const categories = (await szuru.getTagCategories()).results;
-  const updates = computeTagUpdates(tags, scrapedTags, categories);
+  const updates = computeTagUpdates(tags, scrapedTags, categories, canonicalizeProfileUrl);
 
   for (const update of updates) {
     await szuru.updateTag(update.name, {

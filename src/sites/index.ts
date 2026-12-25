@@ -97,6 +97,13 @@ export interface SiteAdapter {
   downloadFallback?: DownloadFallback;
   /** Source-dedup url families (see ~/utils) applying to this site's source urls. */
   sourceFamilies?: SourceUrlFamily[];
+  /**
+   * Canonicalizes one of this site's profile urls: tracking params stripped,
+   * one stable host per profile. Must return the url unchanged when it is
+   * not a profile url of this site. Used to recognize stored description
+   * lines that are legacy variants of the same profile (see tagFixup).
+   */
+  canonicalProfileUrl?: (url: string) => string;
   /** Resolves scraped content that needs API round-trips the DOM-only
    * neo-scraper engines cannot do (twitter mp4 variants, bluesky video). */
   resolveContent?: ContentResolver;
@@ -151,6 +158,24 @@ export const siteAdapters: SiteAdapter[] = [
 
 /** Source-url families of all sites, in registry order. */
 export const sourceUrlFamilies: SourceUrlFamily[] = siteAdapters.flatMap((adapter) => adapter.sourceFamilies ?? []);
+
+/**
+ * Canonicalizes the given profile url via the adapter claiming it (an
+ * adapter claims a url by returning a different one); urls no adapter
+ * canonicalizes pass through unchanged.
+ */
+export function canonicalizeProfileUrl(url: string): string {
+  for (const adapter of siteAdapters) {
+    if (!adapter.canonicalProfileUrl) {
+      continue;
+    }
+    const canonical = adapter.canonicalProfileUrl(url);
+    if (canonical != url) {
+      return canonical;
+    }
+  }
+  return url;
+}
 
 /** Returns the adapter whose matchUrl matches the given page url. */
 export function adapterForUrl(url: string): SiteAdapter | undefined {

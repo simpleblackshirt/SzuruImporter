@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MicroTag, Tag, TagCategory } from "~/api/models";
+import { canonicalizeProfileUrl } from "~/sites";
 import { TagDetails } from "~/models";
 import { candidateTagNames, computeTagUpdates, withProfileUrl } from "./tagFixup";
 import type { ScrapedTagInfo } from "./tagFixup";
@@ -24,6 +25,13 @@ function instanceTag(names: string[], category: string, version = 1, description
 function category(name: string, isDefault = false): TagCategory {
   return { name, version: 1, color: "#ffffff", usages: 0, default: isDefault };
 }
+
+// Legacy rednote profile lines carry tracking params (captured from overlay
+// author links); canonicalization strips them, keeping the browsed host, so
+// the repair recognizes them as the same profile.
+const dirtyRednote =
+  "https://www.rednote.com/user/profile/5a?xsec_token=ABNrj4EG-jQ4tsUgfSTYb_C3ECcTRtSt-4LcoaSVqafPw=&xsec_source=pc_note&channel_type=web_user_page";
+const clean = "https://www.rednote.com/user/profile/5a";
 
 describe("candidateTagNames", () => {
   it("returns szuru tags matching scraped tags with a category or profile url", () => {
@@ -90,6 +98,45 @@ describe("withProfileUrl", () => {
     // only whole-line matches count — this is not a trailing-slash check
     expect(withProfileUrl("see https://x.com/a/ for more", "https://x.com/a")).toBe(
       "see https://x.com/a/ for more\nhttps://x.com/a",
+    );
+  });
+
+  it("rewrites a legacy variant line to the clean url on the same host", () => {
+    expect(withProfileUrl("The artist.\n" + dirtyRednote, clean, canonicalizeProfileUrl)).toBe(
+      "The artist.\n" + clean,
+    );
+  });
+
+  it("still no-ops on a trailing-slash-only difference", () => {
+    expect(withProfileUrl("https://www.rednote.com/user/profile/5a/", clean, canonicalizeProfileUrl)).toBeUndefined();
+  });
+
+  it("keeps a description that already has the clean url line", () => {
+    expect(withProfileUrl("The artist.\n" + clean, clean, canonicalizeProfileUrl)).toBeUndefined();
+  });
+
+  it("treats the other host as a distinct profile line (known tradeoff)", () => {
+    // The engine's state path and overlay path are on whatever host was
+    // browsed; a description can legitimately hold both hosts' lines.
+    expect(withProfileUrl("https://www.xiaohongshu.com/user/profile/5a", clean, canonicalizeProfileUrl)).toBe(
+      "https://www.xiaohongshu.com/user/profile/5a\n" + clean,
+    );
+  });
+
+  it("collapses stacked variant lines into one clean line", () => {
+    // Old scrapes could append a second variant when line dedup compared
+    // urls verbatim (e.g. tokened overlay + clean state scrape).
+    expect(withProfileUrl(dirtyRednote + "\n" + clean, clean, canonicalizeProfileUrl)).toBe(clean);
+    expect(withProfileUrl("bio\n" + dirtyRednote + "\n" + clean + "\nmore", clean, canonicalizeProfileUrl)).toBe(
+      "bio\n" + clean + "\nmore",
+    );
+  });
+
+  it("appends the canonical url when no line refers to the profile", () => {
+    expect(withProfileUrl("The artist.", clean, canonicalizeProfileUrl)).toBe("The artist.\n" + clean);
+    // Non-matching profile lines of other sites stay untouched.
+    expect(withProfileUrl("https://x.com/a", clean, canonicalizeProfileUrl)).toBe(
+      "https://x.com/a\n" + clean,
     );
   });
 });
@@ -197,5 +244,33 @@ describe("computeTagUpdates", () => {
     expect(computeTagUpdates(instanceTags, scraped, categories)).toEqual([
       { name: "artist_tag", version: 2, category: "artist", description: "bio\nhttps://x.com/artist" },
     ]);
+  });
+
+  it("rewrites legacy variant profile lines instead of stacking duplicates", () => {
+    const categories = [category("general", true), category("artist")];
+    const instanceTags = [
+      instanceTag(["artist_tag"], "artist", 4, "bio\n" + dirtyRednote),
+      instanceTag(["stacked"], "artist", 4, dirtyRednote + "\n" + clean),
+    ];
+    const scraped = [
+      scrapedTagWith("artist_tag", "artist", clean),
+      scrapedTagWith("stacked", "artist", clean),
+    ];
+
+    expect(computeTagUpdates(instanceTags, scraped, categories, canonicalizeProfileUrl)).toEqual([
+      { name: "artist_tag", version: 4, description: "bio\n" + clean },
+      { name: "stacked", version: 4, description: clean },
+    ]);
+  });
+
+  it("canonicalizes the scraped profile url itself", () => {
+    // Defense in depth: the engine emits canonical urls, but a scraped
+    // variant must never reach a description verbatim.
+    const categories = [category("general", true), category("artist")];
+    const instanceTags = [instanceTag(["artist_tag"], "general")];
+
+    expect(
+      computeTagUpdates(instanceTags, [scrapedTagWith("artist_tag", "artist", dirtyRednote)], categories, canonicalizeProfileUrl),
+    ).toEqual([{ name: "artist_tag", version: 1, category: "artist", description: clean }]);
   });
 });
