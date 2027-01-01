@@ -107,6 +107,14 @@ describe("withProfileUrl", () => {
     );
   });
 
+  it("rewrites a legacy pixiv locale line to the bare profile url", () => {
+    // The engine's DOM fallback emits profile urls as browsed, locale segment
+    // included - canonicalization claims them as variants of the bare form.
+    expect(
+      withProfileUrl("The artist.\nhttps://www.pixiv.net/en/users/12345", "https://www.pixiv.net/users/12345", canonicalizeProfileUrl),
+    ).toBe("The artist.\nhttps://www.pixiv.net/users/12345");
+  });
+
   it("still no-ops on a trailing-slash-only difference", () => {
     expect(withProfileUrl("https://www.rednote.com/user/profile/5a/", clean, canonicalizeProfileUrl)).toBeUndefined();
   });
@@ -292,5 +300,17 @@ describe("computeTagUpdates", () => {
     expect(
       computeTagUpdates(instanceTags, [scrapedTagWith("artist_tag", "artist", dirtyRednote)], categories, canonicalizeProfileUrl),
     ).toEqual([{ name: "artist_tag", version: 1, category: "artist", description: clean }]);
+  });
+
+  it("repairs a stored pixiv locale profile line to the bare form", () => {
+    // A description line captured from a /en/ browse is the same profile as
+    // the bare url - the fixup rewrites it in place instead of stacking.
+    const categories = [category("general", true), category("artist")];
+    const instanceTags = [instanceTag(["artist_tag"], "artist", 6, "bio\nhttps://www.pixiv.net/en/users/12345")];
+    const scraped = [scrapedTagWith("artist_tag", "artist", "https://www.pixiv.net/users/12345")];
+
+    expect(computeTagUpdates(instanceTags, scraped, categories, canonicalizeProfileUrl)).toEqual([
+      { name: "artist_tag", version: 6, description: "bio\nhttps://www.pixiv.net/users/12345" },
+    ]);
   });
 });

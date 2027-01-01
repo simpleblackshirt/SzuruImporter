@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { canonicalizeSourceUrl } from "~/sites";
 import { appendPageUrlToSource, mergeSources, normalizeSourceUrl, urlsReferToSamePost } from "../utils";
 
 // Approved dual-line rednote source format: line 1 is the browsed href captured
@@ -362,6 +363,86 @@ describe("mergeSources", () => {
       const stored = `${rednoteModalPageUrl}\n${rednoteCanonical}`;
       const rescraped = `https://www.rednote.com/discovery/item/${rednoteNoteId}?xsec_token=DD9xyz789%3D&xsec_source=pc_search\n${rednoteCanonical}`;
       expect(mergeSources(stored, rescraped)).toBe(stored);
+    });
+  });
+
+  describe("legacy variant repair (canonicalize)", () => {
+    const canonicalize = canonicalizeSourceUrl;
+
+    it("should repair a stored locale-variant line to the scraped canonical form", () => {
+      expect(
+        mergeSources(
+          "https://www.pixiv.net/en/artworks/93964654",
+          "https://www.pixiv.net/artworks/93964654",
+          canonicalize,
+        ),
+      ).toBe("https://www.pixiv.net/artworks/93964654");
+      expect(
+        mergeSources("https://www.pixiv.net/en/users/12345", "https://www.pixiv.net/users/12345", canonicalize),
+      ).toBe("https://www.pixiv.net/users/12345");
+    });
+
+    it("should keep the stored canonical line when the scraped line is a legacy variant", () => {
+      // Scraped state is canonicalized before merging (see materialize), so a
+      // locale-form scraped line only occurs in hand-shaped data - it dedups
+      // without rewriting the stored canonical form.
+      expect(
+        mergeSources(
+          "https://www.pixiv.net/artworks/93964654",
+          "https://www.pixiv.net/en/artworks/93964654",
+          canonicalize,
+        ),
+      ).toBe("https://www.pixiv.net/artworks/93964654");
+    });
+
+    it("should collapse stacked locale variants into one canonical line", () => {
+      // Legacy verbatim-dedup scrapes could store the /en/ form next to the bare form.
+      expect(
+        mergeSources(
+          "https://www.pixiv.net/en/artworks/93964654\nhttps://www.pixiv.net/artworks/93964654",
+          "https://www.pixiv.net/artworks/93964654",
+          canonicalize,
+        ),
+      ).toBe("https://www.pixiv.net/artworks/93964654");
+    });
+
+    it("should repair in place, keeping genuinely distinct lines around it", () => {
+      expect(
+        mergeSources(
+          "https://example.com/other\nhttps://www.pixiv.net/en/artworks/93964654",
+          "https://www.pixiv.net/artworks/93964654",
+          canonicalize,
+        ),
+      ).toBe("https://example.com/other\nhttps://www.pixiv.net/artworks/93964654");
+    });
+
+    it("should repair the /users/ variant without touching the same-id /artworks/ line", () => {
+      // /artworks/<id> and /users/<id> are different posts even with equal ids.
+      expect(
+        mergeSources(
+          "https://www.pixiv.net/en/users/93964654\nhttps://www.pixiv.net/artworks/93964654",
+          "https://www.pixiv.net/users/93964654",
+          canonicalize,
+        ),
+      ).toBe("https://www.pixiv.net/users/93964654\nhttps://www.pixiv.net/artworks/93964654");
+    });
+
+    it("should not repair a same-post line whose canonical form differs (family hosts)", () => {
+      // rednote defines no canonicalizer: the cross-host variant dedups but
+      // keeps the stored line (hosts are stored per browsed host there).
+      expect(
+        mergeSources(
+          "https://www.xiaohongshu.com/explore/667a1b2c000000000e00c199",
+          "https://www.rednote.com/discovery/item/667a1b2c000000000e00c199",
+          canonicalize,
+        ),
+      ).toBe("https://www.xiaohongshu.com/explore/667a1b2c000000000e00c199");
+    });
+
+    it("should still be plain dedup for urls no adapter canonicalizes", () => {
+      expect(mergeSources("https://example.com/a?x=1", "https://example.com/a", canonicalize)).toBe(
+        "https://example.com/a?x=1",
+      );
     });
   });
 });

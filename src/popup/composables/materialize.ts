@@ -1,4 +1,5 @@
 import { ScrapeResults } from "neo-scraper";
+import { canonicalizeSourceUrl } from "~/sites";
 import { ScrapedPostDetails } from "~/models";
 import { cfg } from "~/stores";
 import { appendPageUrlToSource } from "~/utils";
@@ -33,6 +34,15 @@ export function materializeScrapeResults(scrapeResults: ScrapeResults): ScrapedP
       if (cfg.value.alwaysUploadAsContent && vm.name !== FALLBACK_UPLOAD_AS_URL_NAME) {
         vm.uploadMode = "content";
       }
+
+      // Store canonical source/page-url forms so uploads don't vary per
+      // browsed locale (e.g. pixiv's /en/artworks/<id> page url). Urls no
+      // adapter canonicalizes pass through unchanged.
+      vm.pageUrl = canonicalizeSourceUrl(vm.pageUrl);
+      vm.source = vm.source
+        .split("\n")
+        .map((line) => canonicalizeSourceUrl(line))
+        .join("\n");
 
       // Add current pageUrl to the source if either
       // a. user has addPageUrlToSource set to true

@@ -104,6 +104,15 @@ export interface SiteAdapter {
    * lines that are legacy variants of the same profile (see tagFixup).
    */
   canonicalProfileUrl?: (url: string) => string;
+  /**
+   * Canonicalizes one of this site's source/page urls: locale prefixes,
+   * tracking params and other form variants stripped, one stable form per
+   * post. Must return the url unchanged when it is not a source/page url of
+   * this site. Applied to scraped page urls and source lines so stored
+   * sources don't vary per browsed locale/form (see materializeScrapeResults
+   * and mergeSources).
+   */
+  canonicalSourceUrl?: (url: string) => string;
   /** Resolves scraped content that needs API round-trips the DOM-only
    * neo-scraper engines cannot do (twitter mp4 variants, bluesky video). */
   resolveContent?: ContentResolver;
@@ -170,6 +179,24 @@ export function canonicalizeProfileUrl(url: string): string {
       continue;
     }
     const canonical = adapter.canonicalProfileUrl(url);
+    if (canonical != url) {
+      return canonical;
+    }
+  }
+  return url;
+}
+
+/**
+ * Canonicalizes the given source url via the adapter claiming it (an
+ * adapter claims a url by returning a different one); urls no adapter
+ * canonicalizes pass through unchanged.
+ */
+export function canonicalizeSourceUrl(url: string): string {
+  for (const adapter of siteAdapters) {
+    if (!adapter.canonicalSourceUrl) {
+      continue;
+    }
+    const canonical = adapter.canonicalSourceUrl(url);
     if (canonical != url) {
       return canonical;
     }

@@ -99,6 +99,16 @@ describe("appendScrapedSource", () => {
     expect(out).toBe("https://www.pixiv.net/artworks/93964654");
   });
 
+  it("should repair a stored locale-variant pixiv source to the canonical form", () => {
+    // appendScrapedSource canonicalizes: the stored /en/ line is rewritten to
+    // the scraped bare artwork url, so the merge diff PUTs the repair.
+    const out = appendScrapedSource(
+      "https://www.pixiv.net/en/artworks/93964654",
+      "https://www.pixiv.net/artworks/93964654",
+    );
+    expect(out).toBe("https://www.pixiv.net/artworks/93964654");
+  });
+
   it("should append a genuinely distinct source", () => {
     expect(appendScrapedSource("https://example.com/a", "https://example.com/b")).toBe(
       "https://example.com/a\nhttps://example.com/b",

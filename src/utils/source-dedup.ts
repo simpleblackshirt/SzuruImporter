@@ -101,17 +101,49 @@ export function appendPageUrlToSource(source: string, pageUrl: string, addPageUr
  * Merges the scraped source lines into the existing source, skipping lines that
  * already refer to the same post (see urlsReferToSamePost), so form variants of
  * an existing source (other locale/host/query) never produce duplicates.
+ * With a canonicalize function, legacy variant lines are repaired while
+ * merging: a stored line referring to the same post whose canonical form
+ * equals a canonical-form scraped line's is rewritten to it, and further
+ * canonical-equal stored lines are dropped (old scrapes could stack such
+ * variants). Deliberate form variants whose canonical forms differ (e.g.
+ * family hosts stored per browsed host) keep the stored lines untouched, and
+ * the default identity canonicalizer reduces the repair to exact-line dedup.
  */
-export function mergeSources(existingSource: string | undefined, scrapedSource: string): string {
+export function mergeSources(
+  existingSource: string | undefined,
+  scrapedSource: string,
+  canonicalize: (url: string) => string = (x) => x,
+): string {
   const existingLines = existingSource?.split(/\r?\n/) ?? [];
   const lines = [...existingLines];
+  // Stored line indexes removed by the repair; deletions happen at the end so
+  // the indexes stay valid while the loop compares against pre-existing lines.
+  const dropped = new Set<number>();
   for (const line of scrapedSource.split(/\r?\n/)) {
     // Compare only against pre-existing lines: scraped companion lines of the
     // dual-line source format (browsed href + canonical) refer to the same post
     // and must not collapse each other when merging into an absent source.
-    if (!existingLines.some((existing) => urlsReferToSamePost(existing, line))) {
+    const samePost = existingLines
+      .map((existing, i) => (!dropped.has(i) && urlsReferToSamePost(existing, line) ? i : -1))
+      .filter((i) => i != -1);
+    if (samePost.length == 0) {
       lines.push(line);
+      continue;
+    }
+    // Repair candidates: same-post lines whose canonical form equals the
+    // scraped line's. Only canonical-form scraped lines repair - the scraped
+    // state reaching this merge is canonical (materialize canonizes before
+    // merging), so the stored legacy variant is rewritten to it.
+    const canonical = canonicalize(line);
+    const variants = canonical == line ? samePost.filter((i) => canonicalize(existingLines[i]) == canonical) : [];
+    if (variants.length > 0) {
+      if (lines[variants[0]] != line) {
+        lines[variants[0]] = line;
+      }
+      for (const i of variants.slice(1)) {
+        dropped.add(i);
+      }
     }
   }
-  return lines.join("\n");
+  return lines.filter((_, i) => !dropped.has(i)).join("\n");
 }

@@ -1,5 +1,6 @@
 import { isEqual } from "es-toolkit";
 import type { MicroTag, Post, Safety, UpdatePostRequest } from "~/api/models";
+import { canonicalizeSourceUrl } from "~/sites";
 import type { ScrapedPostDetails, TagDetails } from "~/models";
 import { mergeSources } from "~/utils";
 
@@ -35,11 +36,13 @@ export interface MergeChangeset {
 /**
  * Appends the scraped source lines to the current source. mergeSources dedups
  * via urlsReferToSamePost, so form variants of an existing source (other
- * locale/host/query) are not appended again.
+ * locale/host/query) are not appended again, and legacy variant lines
+ * canonicalize-equal to the scraped canonical form are repaired in place
+ * (e.g. a stored /en/ locale pixiv url becomes the bare artwork url).
  * `?? undefined` because Post.source is nullable while mergeSources expects undefined.
  */
 export function appendScrapedSource(source: string | null, scrapedSource: string): string {
-  return mergeSources(source ?? undefined, scrapedSource);
+  return mergeSources(source ?? undefined, scrapedSource, canonicalizeSourceUrl);
 }
 
 /**
